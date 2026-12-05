@@ -202,6 +202,15 @@ bool reply_local(SOCKET socket, LocalProtocol protocol, bool success)
            send_local(socket, connected, sizeof(connected) - 1, deadline);
 }
 
+void block_local(SOCKET socket, LocalProtocol protocol)
+{
+    ULONGLONG deadline = GetTickCount64() + HANDSHAKE_TIMEOUT;
+    if (protocol == LOCAL_SOCKS)
+        socks_reply(socket, 2, deadline);
+    else
+        http_error(socket, "403 Forbidden", deadline);
+}
+
 static unsigned char lower_ascii(unsigned char c)
 {
     return c >= 'A' && c <= 'Z' ? (unsigned char)(c + 'a' - 'A') : c;
@@ -488,11 +497,23 @@ static bool http_request(SOCKET socket, LocalRequest *request, ULONGLONG deadlin
     return false;
 }
 
-bool read_local_request(SOCKET socket, bool http, LocalRequest *request)
+bool read_local_request(SOCKET socket, ListenerProtocol protocol, LocalRequest *request)
 {
     ULONGLONG deadline = GetTickCount64() + HANDSHAKE_TIMEOUT;
-    return http ? http_request(socket, request, deadline)
-                : socks_request(socket, request, deadline);
+    if (protocol == LISTENER_MIXED) {
+        char first;
+        for (;;) {
+            int count = recv(socket, &first, 1, MSG_PEEK);
+            if (count == 1)
+                break;
+            if (count == 0 || WSAGetLastError() != WSAEWOULDBLOCK ||
+                wait_socket(socket, true, deadline) <= 0)
+                return false;
+        }
+        protocol = first == 5 ? LISTENER_SOCKS : LISTENER_HTTP;
+    }
+    return protocol == LISTENER_HTTP ? http_request(socket, request, deadline)
+                                     : socks_request(socket, request, deadline);
 }
 
 static int hex_digit(unsigned char c)

@@ -31,9 +31,27 @@ public class CoreConfigContextBuilder
     ///     Builds a <see cref="CoreConfigContext" /> for the given node, resolves its proxy map,
     ///     and processes outbound nodes referenced by routing rules.
     /// </summary>
-    public static async Task<CoreConfigContextBuilderResult> Build(Config config, ProfileItem node)
+    public static async Task<CoreConfigContextBuilderResult> Build(Config config, ProfileItem node, bool isSpeedtest = false)
     {
         var runCoreType = AppManager.Instance.GetCoreType(node, node.ConfigType);
+        if (runCoreType == ECoreType.Cray)
+        {
+            var crayContext = new CoreConfigContext
+            {
+                Node = node,
+                RunCoreType = runCoreType,
+                AppConfig = config,
+                IsTunEnabled = config.TunModeItem.EnableTun,
+            };
+            var validation = NodeValidatorResult.Empty();
+            var error = await CrayConfig.ValidateContext(crayContext, isSpeedtest);
+            if (error is not null)
+            {
+                validation.Errors.Add(error);
+            }
+            return new CoreConfigContextBuilderResult(crayContext, validation);
+        }
+
         var coreType = ECoreType.Xray;
         var context = new CoreConfigContext
         {

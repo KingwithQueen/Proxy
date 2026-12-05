@@ -33,7 +33,7 @@ public sealed class CoreInfoManager
     {
         var fileName = string.Empty;
         msg = string.Empty;
-        foreach (var name in coreInfo?.CoreExes)
+        foreach (var name in coreInfo?.CoreExes ?? [])
         {
             var vName = Utils.GetBinPath(Utils.GetExeName(name), coreInfo.CoreType.ToString());
             if (File.Exists(vName))
@@ -143,6 +143,16 @@ public sealed class CoreInfoManager
                     {
                         { Global.V2RayLocalAsset, Utils.GetBinPath("") },
                     },
+                },
+
+                new CoreInfo
+                {
+                    CoreType = ECoreType.Cray,
+                    CoreExes = ["Cray"],
+                    Arguments = "-config -",
+                    Url = "https://github.com/KingwithQueen/Proxy/tree/HEAD/Cray",
+                    VersionArg = "--version",
+                    Match = "Cray",
                 },
 
                 new CoreInfo

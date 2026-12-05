@@ -2,6 +2,8 @@
 
 本文说明如何在 64 位 Windows 构建机上编译 `v2rayN` 客户端与 `Cray` 内核，并打包生成面向 Windows 7 SP1 的 `x86` / `x64` 发布压缩包。
 
+新版 v2rayN 7.25.6 WPF 使用同一套工具链，只构建 x64，并打包 Cray 和 Xray。使用 `.\build-win7.ps1 -Client Net48`。脚本会下载并按固定 SHA-256 校验 Xray v26.11.9 的 Win7 x64 包，也可用 `-XrayArchive` 提供已下载的文件。界面和部署说明见 [新版客户端文档](../v2rayN-net48/README.md)。
+
 ## 1. 构建机前置要求
 
 在 64 位 Windows 构建机上需安装以下组件：
@@ -35,6 +37,8 @@
 
 ### 可选参数
 - `-Architecture <x86|x64>`：指定要构建的目标架构（默认同时构建 `x86` 与 `x64`）。
+- `-Client <Legacy|Net48>`：默认构建 5.39，选用 `Net48` 时构建 7.25.6 和两个内核，架构默认为 x64。
+- `-XrayArchive <路径>`：`Net48` 模式下使用本地 Xray Win7 x64 ZIP。
 - `-ToolsRoot <路径>`：指定存放上述三个工具/源码目录的父目录路径。
 - `-VisualStudioPath <路径>`：当 `vswhere` 无法自动定位时，手动指定 Visual Studio 安装根目录。
 - `-SkipArchives`：仅在 `build/` 下生成未压缩的发布目录并输出路径，跳过 ZIP 打包与临时目录清理，便于本地调试检查。

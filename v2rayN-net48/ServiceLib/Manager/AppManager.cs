@@ -42,6 +42,7 @@ public sealed class AppManager
         {
             case ECoreType.Xray when RunningCoreType is ECoreType.Xray or ECoreType.v2fly or ECoreType.v2fly_v5:
             case ECoreType.mihomo when RunningCoreType == ECoreType.mihomo:
+            case ECoreType.Cray when RunningCoreType == ECoreType.Cray:
                 return true;
 
             default:
@@ -642,17 +643,27 @@ public sealed class AppManager
 
     public List<string> GetShadowsocksSecurities(ProfileItem profileItem)
     {
-        var coreType = GetCoreType(profileItem, EConfigType.Shadowsocks);
-        return coreType == ECoreType.v2fly ? Global.SsSecurities : Global.SsSecuritiesInXray;
+        return GetShadowsocksSecurities(GetCoreType(profileItem, EConfigType.Shadowsocks));
+    }
+
+    public List<string> GetShadowsocksSecurities(ECoreType coreType)
+    {
+        return coreType switch
+        {
+            ECoreType.Cray => CrayConfig.ShadowsocksMethods.ToList(),
+            ECoreType.v2fly => Global.SsSecurities,
+            _ => Global.SsSecuritiesInXray,
+        };
     }
 
     public ECoreType GetCoreType(ProfileItem? profileItem, EConfigType eConfigType)
     {
+        var defaultCoreType = eConfigType == EConfigType.Anytls ? ECoreType.Cray : ECoreType.Xray;
+        var configuredCoreType = _config.CoreTypeItem?.FirstOrDefault(it => it.ConfigType == eConfigType)?.CoreType;
         var coreType = profileItem?.CoreType
-            ?? _config.CoreTypeItem?.FirstOrDefault(it => it.ConfigType == eConfigType)?.CoreType
-            ?? ECoreType.Xray;
-        return coreType == ECoreType.sing_box && eConfigType != EConfigType.Custom && eConfigType != EConfigType.Outbound
-            ? ECoreType.Xray
+            ?? (eConfigType == EConfigType.Anytls ? defaultCoreType : configuredCoreType ?? defaultCoreType);
+        return coreType == ECoreType.sing_box && eConfigType is not EConfigType.Custom and not EConfigType.Outbound
+            ? defaultCoreType
             : coreType;
     }
 

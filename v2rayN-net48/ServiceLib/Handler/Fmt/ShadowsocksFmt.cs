@@ -13,12 +13,13 @@ public class ShadowsocksFmt : BaseFmt
             return null;
         }
 
-        if (item.Address.Length == 0 || item.Port == 0 || item.GetProtocolExtra().SsMethod.IsNullOrEmpty() || item.Password.Length == 0)
+        item.ConfigType = EConfigType.Shadowsocks;
+        if (item.Address.Length == 0 || item.Port == 0 || item.GetProtocolExtra().SsMethod.IsNullOrEmpty() ||
+            (item.Password.IsNullOrEmpty() &&
+             !CrayConfig.IsPasswordOptional(item, AppManager.Instance.GetCoreType(item, EConfigType.Shadowsocks))))
         {
             return null;
         }
-
-        item.ConfigType = EConfigType.Shadowsocks;
 
         return item;
     }

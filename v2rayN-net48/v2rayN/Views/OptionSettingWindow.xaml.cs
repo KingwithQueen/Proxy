@@ -31,12 +31,12 @@ public partial class OptionSettingWindow
         cmbIpv6Address.ItemsSource = Global.TunIPv6Address;
         cmbFragmentPackets.ItemsSource = Global.FragmentPacketsOptions;
 
-        cmbCoreType1.ItemsSource = Global.CoreTypes;
+        cmbCoreType1.ItemsSource = Global.GetCoreTypes(EConfigType.VMess).ToList();
         cmbCoreType2.ItemsSource = Global.CoreTypes;
-        cmbCoreType3.ItemsSource = Global.CoreTypes;
-        cmbCoreType4.ItemsSource = Global.CoreTypes;
-        cmbCoreType5.ItemsSource = Global.CoreTypes;
-        cmbCoreType6.ItemsSource = Global.CoreTypes;
+        cmbCoreType3.ItemsSource = Global.GetCoreTypes(EConfigType.Shadowsocks).ToList();
+        cmbCoreType4.ItemsSource = Global.GetCoreTypes(EConfigType.SOCKS).ToList();
+        cmbCoreType5.ItemsSource = Global.GetCoreTypes(EConfigType.VLESS).ToList();
+        cmbCoreType6.ItemsSource = Global.GetCoreTypes(EConfigType.Trojan).ToList();
         cmbCoreType7.ItemsSource = Global.CoreTypes;
         cmbCoreType9.ItemsSource = Global.CoreTypes;
         cmbCoreType14.ItemsSource = Global.CoreTypes;

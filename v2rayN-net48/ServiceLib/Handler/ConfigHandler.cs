@@ -679,7 +679,11 @@ public static class ConfigHandler
         profileItem.ConfigType = EConfigType.Shadowsocks;
 
         profileItem.Address = profileItem.Address.TrimEx();
-        profileItem.Password = profileItem.Password.TrimEx();
+        var coreType = AppManager.Instance.GetCoreType(profileItem, EConfigType.Shadowsocks);
+        if (coreType != ECoreType.Cray || !CrayConfig.IsShadowsocks2022(profileItem.GetProtocolExtra().SsMethod))
+        {
+            profileItem.Password = profileItem.Password.TrimEx();
+        }
         profileItem.SetProtocolExtra(profileItem.GetProtocolExtra() with
         {
             SsMethod = profileItem.GetProtocolExtra().SsMethod?.TrimEx()
@@ -689,7 +693,8 @@ public static class ConfigHandler
         {
             return -1;
         }
-        if (profileItem.Password.IsNullOrEmpty())
+        if (profileItem.Password.IsNullOrEmpty() &&
+            !CrayConfig.IsPasswordOptional(profileItem, coreType))
         {
             return -1;
         }

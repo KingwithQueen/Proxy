@@ -1897,4 +1897,40 @@
   <data name="menuAddMasqueServer" xml:space="preserve">
     <value>添加 [MASQUE]</value>
   </data>
+  <data name="CrayTcpOnly" xml:space="preserve">
+    <value>Cray 支持无伪装头的 TCP（raw）传输，以及不带 early data 的 HTTPUpgrade。</value>
+  </data>
+  <data name="CrayUnsupportedNodeOptions" xml:space="preserve">
+    <value>Cray 不支持此节点启用的多路复用、UDP over TCP、流控、finalmask 或自定义 HTTP 请求头。</value>
+  </data>
+  <data name="CrayUnsupportedTlsOptions" xml:space="preserve">
+    <value>Cray 无法使用此节点的 TLS 选项。请检查传输安全、指纹、证书、ECH 和对端名称设置。</value>
+  </data>
+  <data name="CrayRequiresUuid" xml:space="preserve">
+    <value>Cray 的 VMess 和 VLESS 节点需要使用 8-4-4-4-12 格式的 UUID。</value>
+  </data>
+  <data name="CrayUnsupportedVmessOptions" xml:space="preserve">
+    <value>Cray 要求使用 Alter ID 为 0 的 VMess AEAD 及受支持的数据加密方式。</value>
+  </data>
+  <data name="CrayUnsupportedVlessEncryption" xml:space="preserve">
+    <value>Cray 要求 VLESS 的加密方式为 none。</value>
+  </data>
+  <data name="CrayUnsupportedShadowsocksMethod" xml:space="preserve">
+    <value>Cray 支持 Shadowsocks 的经典 AES-GCM、ChaCha20-Poly1305、XChaCha20-Poly1305、none，以及 2022 AES-GCM 和 ChaCha20-Poly1305。</value>
+  </data>
+  <data name="CrayInvalidShadowsocks2022Keys" xml:space="preserve">
+    <value>请检查 Shadowsocks 2022 密钥。AES-128 使用 16 字节密钥，AES-256 和 ChaCha20 使用 32 字节密钥。AES 可在用户密钥前放置最多 8 个以冒号分隔的身份密钥，ChaCha20 只能填一个密钥。</value>
+  </data>
+  <data name="CrayRequiresCredentialsPair" xml:space="preserve">
+    <value>请同时填写此代理的用户名和密码，或者将两项都留空。每项最多可使用 255 个 UTF-8 字节，HTTP Basic 用户名不能包含冒号。</value>
+  </data>
+  <data name="CrayLoopbackOnly" xml:space="preserve">
+    <value>Cray 提供一个无需认证的本地 HTTP/SOCKS 监听端口。使用 Cray 前请关闭 TUN、局域网访问、入站认证和第二端口。</value>
+  </data>
+  <data name="CrayNoProxyChain" xml:space="preserve">
+    <value>Cray 不支持订阅的前置或后置代理。请移除代理链或选择 Xray。</value>
+  </data>
+  <data name="CrayNotReady" xml:space="preserve">
+    <value>Cray 未报告本地代理已就绪。请检查内核日志和监听端口。</value>
+  </data>
 </root>

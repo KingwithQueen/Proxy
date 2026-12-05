@@ -100,20 +100,25 @@ Cray.exe -config config.json
 
 | 字段 | 类型 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `protocol` | `string` | 否 | `trojan` | 出站协议，可选 `trojan`、`vmess`、`vless` 或 `anytls` |
-| `server` | `string` | 是 | - | 服务端域名或 IPv4/IPv6 地址 |
-| `server_port` | `uint16` | 否 | `443` | 服务端端口（`1`–`65535`） |
-| `password` | `string` | AnyTLS 必填，Trojan 二选一 | - | 节点明文密码 |
+| `protocol` | `string` | 否 | `trojan` | 另可选 `vmess`、`vless`、`anytls`、`http`、`socks`、`shadowsocks`、`freedom`、`blackhole`、`dns` |
+| `server` | `string` | 直连和拒绝之外必填 | - | 服务端域名或 IPv4/IPv6 地址 |
+| `server_port` | `uint16` | 否 | `443`（DNS 为 `53`，启用 TLS 为 `853`） | 服务端端口（`1`–`65535`） |
+| `password` | `string` | 视协议而定 | - | 节点密码，HTTP 和 SOCKS 认证时与 `username` 同时设置 |
 | `password_sha224` | `string` | Trojan 二选一 | - | 仅 Trojan 可用，预先计算的 56 位十六进制 SHA-224 密码哈希 |
+| `username` | `string` | 可选 | - | HTTP Basic 或 SOCKS5 用户名密码认证。用户名和密码各最多 255 字节 |
+| `method` | `string` | Shadowsocks 必填 | - | 经典 AEAD、Shadowsocks 2022 或 `none`，见 [协议兼容性](Protocol-Compatibility.md) |
 | `uuid` | `string` | VMess、VLESS 必填 | - | 用户 UUID，采用 `8-4-4-4-12` 十六进制格式 |
 | `alter_id` | `integer` | 否 | `0` | VMess AEAD 固定为 `0` |
 | `security` | `string` | 否 | `auto` | VMess 数据加密方式，`auto` 使用 `aes-128-gcm`，也可显式选 `aes-128-gcm` 或 `chacha20-poly1305` |
 | `encryption` | `string` | 否 | `none` | VLESS 协议层加密设置，支持 `none` |
-| `tls` | `bool` | 否 | Trojan 和 AnyTLS `true`，VMess 和 VLESS `false` | 是否在 TCP 上启用 TLS。Trojan 和 AnyTLS 固定启用 |
+| `tls` | `bool` | 否 | Trojan 和 AnyTLS 为 `true`，其他为 `false` | 是否在 TCP 上启用 TLS。Trojan 和 AnyTLS 固定启用 |
 | `sni` | `string` | 否 | 同 `server` | TLS 握手与证书校验使用的主机名 |
 | `verify_tls` | `bool` | 否 | `true` | 是否校验服务端 TLS 证书（建议保持开启） |
 | `socks_port` | `uint16` | 否 | `10808` | 本地 `127.0.0.1` SOCKS5 监听端口，设为 `0` 则禁用 |
 | `http_port` | `uint16` | 否 | `10809` | 本地 `127.0.0.1` HTTP 监听端口，设为 `0` 则禁用 |
+| `mixed_port` | `uint16` | 否 | - | 在一个本地端口接收 HTTP 和 SOCKS5。设置时省略两个单独端口字段 |
+| `transport` | `string` | 否 | `raw` | 原始流或 `httpupgrade` |
+| `transport_host` / `transport_path` | `string` | 否 | TLS SNI 或服务器地址 / `/` | HTTPUpgrade 的 Host 与请求路径 |
 | `alpn` | `string[]` | 否 | 不发送 | TLS ALPN 协议列表（最多 16 项，如 `["h2", "http/1.1"]`） |
 | `ca_file` | `string` | 否 | 系统根证书 | 自定义 CA 证书路径（支持 PEM 或 DER 格式）；未指定时使用 Windows 系统证书存储校验 |
 

@@ -435,6 +435,13 @@ public partial class StatusBarViewModel : MyReactiveObject
             return;
         }
 
+        if (EnableTun && AppManager.Instance.IsRunningCore(ECoreType.Cray))
+        {
+            EnableTun = false;
+            NoticeManager.Instance.Enqueue(ResUI.CrayLoopbackOnly);
+            return;
+        }
+
         _config.TunModeItem.EnableTun = EnableTun;
 
         if (EnableTun && AllowEnableTun() == false)

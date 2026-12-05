@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "core.h"
+#include "shadowsocks.h"
 
 #include <fcntl.h>
 #include <io.h>
@@ -14,6 +15,11 @@ enum { MAX_CONFIG = 65536, MAX_PASSWORD = 16384 };
 typedef struct {
     const unsigned char *next, *end;
 } Json;
+
+typedef struct {
+    char password[MAX_PASSWORD + 1];
+    char method[64];
+} OutboundSecrets;
 
 static void skip_space(Json *json)
 {
@@ -236,36 +242,40 @@ static bool json_alpn(Json *json, Settings *settings)
     return take(json, ']');
 }
 
-static bool json_password(Json *json, Settings *settings, bool hashed)
+static bool json_password_hash(Json *json, Settings *settings)
 {
     static const char hex[] = "0123456789abcdef";
-    unsigned char digest[32];
-    char password[MAX_PASSWORD + 1];
     size_t used;
-    bool valid = false;
-    if (hashed) {
-        if (!json_string(json, settings->password_hash, sizeof(settings->password_hash),
-                         &used) || used != AUTH_HEX_SIZE)
+    if (!json_string(json, settings->password_hash, sizeof(settings->password_hash),
+                     &used) || used != AUTH_HEX_SIZE)
+        return false;
+    for (size_t i = 0; i < used; ++i) {
+        int digit = hex_value((unsigned char)settings->password_hash[i]);
+        if (digit < 0)
             return false;
-        for (size_t i = 0; i < used; ++i) {
-            int digit = hex_value((unsigned char)settings->password_hash[i]);
-            if (digit < 0)
-                return false;
-            settings->password_hash[i] = hex[digit];
-        }
-        return true;
+        settings->password_hash[i] = hex[digit];
     }
-    /* 协议字段可在密码字段之后出现，先计算两种摘要再清除明文。 */
-    if (json_string(json, password, sizeof(password), &used) && used &&
-        mbedtls_sha256((const unsigned char *)password, used, digest, 1) == 0 &&
-        mbedtls_sha256((const unsigned char *)password, used, settings->anytls_password_hash, 0) == 0) {
+    return true;
+}
+
+static bool prepare_password(Settings *settings, const char *password)
+{
+    static const char hex[] = "0123456789abcdef";
+    size_t length = strlen(password);
+    if (!length)
+        return false;
+    if (settings->protocol == OUTBOUND_ANYTLS)
+        return mbedtls_sha256((const unsigned char *)password, length,
+                              settings->anytls_password_hash, 0) == 0;
+
+    unsigned char digest[32];
+    bool valid = mbedtls_sha256((const unsigned char *)password, length, digest, 1) == 0;
+    if (valid) {
         for (size_t i = 0; i < AUTH_HEX_SIZE / 2; ++i) {
             settings->password_hash[i * 2] = hex[digest[i] >> 4];
             settings->password_hash[i * 2 + 1] = hex[digest[i] & 15];
         }
-        valid = true;
     }
-    SecureZeroMemory(password, sizeof(password));
     SecureZeroMemory(digest, sizeof(digest));
     return valid;
 }
@@ -283,6 +293,18 @@ static bool json_protocol(Json *json, Settings *settings)
         settings->protocol = OUTBOUND_VLESS;
     else if (!strcmp(value, "anytls"))
         settings->protocol = OUTBOUND_ANYTLS;
+    else if (!strcmp(value, "http"))
+        settings->protocol = OUTBOUND_HTTP;
+    else if (!strcmp(value, "socks") || !strcmp(value, "socks5"))
+        settings->protocol = OUTBOUND_SOCKS;
+    else if (!strcmp(value, "shadowsocks"))
+        settings->protocol = OUTBOUND_SHADOWSOCKS;
+    else if (!strcmp(value, "freedom") || !strcmp(value, "direct"))
+        settings->protocol = OUTBOUND_FREEDOM;
+    else if (!strcmp(value, "blackhole") || !strcmp(value, "block"))
+        settings->protocol = OUTBOUND_BLACKHOLE;
+    else if (!strcmp(value, "dns"))
+        settings->protocol = OUTBOUND_DNS;
     else
         return false;
     return true;
@@ -331,15 +353,31 @@ static bool json_vmess_security(Json *json, VmessSecurity *security)
     return true;
 }
 
-static bool parse_settings(Settings *settings, Json *json)
+static bool json_transport(Json *json, OutboundTransport *transport)
+{
+    char value[16];
+    if (!json_string(json, value, sizeof(value), NULL))
+        return false;
+    if (!strcmp(value, "raw") || !strcmp(value, "tcp"))
+        *transport = TRANSPORT_RAW;
+    else if (!strcmp(value, "httpupgrade"))
+        *transport = TRANSPORT_HTTP_UPGRADE;
+    else
+        return false;
+    return true;
+}
+
+static bool parse_settings(Settings *settings, Json *json, OutboundSecrets *secrets)
 {
     enum { SERVER, SERVER_PORT, PASSWORD, PASSWORD_HASH, SNI, VERIFY,
            SOCKS, HTTP, ALPN, CA, PROTOCOL, UUID, ALTER_ID, SECURITY, TLS, ENCRYPTION,
+           USERNAME, METHOD, MIXED, TRANSPORT, TRANSPORT_HOST, TRANSPORT_PATH,
            NUM_FIELDS };
     static const char *const fields[] = {
         "server", "server_port", "password", "password_sha224", "sni", "verify_tls",
         "socks_port", "http_port", "alpn", "ca_file", "protocol", "uuid", "alter_id",
-        "security", "tls", "encryption"
+        "security", "tls", "encryption", "username", "method", "mixed_port", "transport",
+        "transport_host", "transport_path"
     };
     unsigned int present = 0;
     if (!take(json, '{'))
@@ -363,8 +401,10 @@ static bool parse_settings(Settings *settings, Json *json)
             value = json_port(json, &settings->server_port);
             break;
         case PASSWORD:
+            value = json_string(json, secrets->password, sizeof(secrets->password), NULL);
+            break;
         case PASSWORD_HASH:
-            value = json_password(json, settings, field == PASSWORD_HASH);
+            value = json_password_hash(json, settings);
             break;
         case SNI:
             value = json_string(json, settings->sni, sizeof(settings->sni), NULL);
@@ -377,6 +417,27 @@ static bool parse_settings(Settings *settings, Json *json)
             break;
         case HTTP:
             value = json_port(json, &settings->http_port);
+            break;
+        case MIXED:
+            value = json_port(json, &settings->mixed_port) && settings->mixed_port != 0;
+            break;
+        case USERNAME:
+            value = json_string(json, settings->upstream_username,
+                                sizeof(settings->upstream_username), NULL);
+            break;
+        case METHOD:
+            value = json_string(json, secrets->method, sizeof(secrets->method), NULL);
+            break;
+        case TRANSPORT:
+            value = json_transport(json, &settings->transport);
+            break;
+        case TRANSPORT_HOST:
+            value = json_string(json, settings->transport_host,
+                                sizeof(settings->transport_host), NULL);
+            break;
+        case TRANSPORT_PATH:
+            value = json_string(json, settings->transport_path,
+                                sizeof(settings->transport_path), NULL);
             break;
         case ALPN:
             value = json_alpn(json, settings);
@@ -420,17 +481,46 @@ static bool parse_settings(Settings *settings, Json *json)
     if (!take(json, '}'))
         return false;
     skip_space(json);
-    if (json->next != json->end || !normalize_host(settings->server) ||
-        !settings->server_port || settings->socks_port == settings->http_port ||
-        (settings->sni[0] && !normalize_host(settings->sni)))
+    if (json->next != json->end || (settings->sni[0] && !normalize_host(settings->sni)))
         return false;
+    if (settings->mixed_port) {
+        if (present & ((1u << SOCKS) | (1u << HTTP))) {
+            fprintf(stderr, "Cray: mixed_port cannot be combined with separate listener ports\n");
+            return false;
+        }
+        settings->socks_port = settings->http_port = 0;
+    } else if (settings->socks_port == settings->http_port) {
+        return false;
+    }
 
     const unsigned int password_fields = (1u << PASSWORD) | (1u << PASSWORD_HASH);
     const unsigned int vmess_fields = (1u << ALTER_ID) | (1u << SECURITY);
-    bool anytls = settings->protocol == OUTBOUND_ANYTLS;
-    bool password_protocol = settings->protocol == OUTBOUND_TROJAN || anytls;
-    if (!(present & (1u << TLS)))
-        settings->use_tls = password_protocol;
+    const unsigned int transport_fields = (1u << TRANSPORT_HOST) | (1u << TRANSPORT_PATH);
+    bool standalone = settings->protocol == OUTBOUND_FREEDOM ||
+                      settings->protocol == OUTBOUND_BLACKHOLE;
+    if (standalone) {
+        unsigned int accepted = (1u << PROTOCOL) | (1u << SOCKS) | (1u << HTTP) | (1u << MIXED);
+        if (present & ~accepted) {
+            fprintf(stderr, "Cray: freedom and blackhole accept only listener settings\n");
+            return false;
+        }
+        return true;
+    }
+    if (settings->protocol == OUTBOUND_DNS) {
+        if (!(present & (1u << SERVER_PORT)))
+            settings->server_port = settings->use_tls ? 853 : 53;
+        if (settings->transport != TRANSPORT_RAW) {
+            fprintf(stderr, "Cray: DNS forwarding requires a raw TCP or TLS connection\n");
+            return false;
+        }
+    }
+    if (!normalize_host(settings->server) || !settings->server_port)
+        return false;
+
+    if ((present & transport_fields) && settings->transport != TRANSPORT_HTTP_UPGRADE) {
+        fprintf(stderr, "Cray: transport_host and transport_path require httpupgrade\n");
+        return false;
+    }
     if ((present & vmess_fields) && settings->protocol != OUTBOUND_VMESS) {
         fprintf(stderr, "Cray: alter_id and security require protocol vmess\n");
         return false;
@@ -439,30 +529,56 @@ static bool parse_settings(Settings *settings, Json *json)
         fprintf(stderr, "Cray: encryption requires protocol vless\n");
         return false;
     }
-    if (password_protocol) {
-        if (present & (1u << UUID)) {
-            fprintf(stderr, "Cray: uuid requires protocol vmess or vless\n");
-            return false;
-        }
-        if (anytls) {
-            if (!settings->use_tls || (present & password_fields) != (1u << PASSWORD)) {
-                fprintf(stderr, "Cray: AnyTLS requires TLS and the password field\n");
-                return false;
-            }
-            SecureZeroMemory(settings->password_hash, sizeof(settings->password_hash));
-        } else if (!settings->use_tls || !settings->password_hash[0] ||
-                   (present & password_fields) == password_fields) {
-            fprintf(stderr, "Cray: Trojan requires TLS and exactly one password field\n");
-            return false;
-        }
-    } else if (!(present & (1u << UUID)) || (present & password_fields)) {
-        fprintf(stderr, "Cray: use only uuid to authenticate %s\n",
-                settings->protocol == OUTBOUND_VMESS ? "VMess" : "VLESS");
+    bool uuid_protocol = settings->protocol == OUTBOUND_VMESS || settings->protocol == OUTBOUND_VLESS;
+    if (((present & (1u << UUID)) != 0) != uuid_protocol) {
+        fprintf(stderr, "Cray: uuid is required only for VMess and VLESS\n");
         return false;
     }
-    if (!anytls)
-        SecureZeroMemory(settings->anytls_password_hash, sizeof(settings->anytls_password_hash));
-    return true;
+    bool proxy_auth = settings->protocol == OUTBOUND_HTTP || settings->protocol == OUTBOUND_SOCKS;
+    if ((present & (1u << USERNAME)) && !proxy_auth) {
+        fprintf(stderr, "Cray: username requires protocol http or socks\n");
+        return false;
+    }
+    if ((present & (1u << METHOD)) && settings->protocol != OUTBOUND_SHADOWSOCKS) {
+        fprintf(stderr, "Cray: method requires protocol shadowsocks\n");
+        return false;
+    }
+
+    unsigned int password = present & password_fields;
+    switch (settings->protocol) {
+    case OUTBOUND_TROJAN:
+    case OUTBOUND_ANYTLS:
+        if (!(present & (1u << TLS)))
+            settings->use_tls = true;
+        if (settings->use_tls && password == (1u << PASSWORD))
+            return prepare_password(settings, secrets->password);
+        if (settings->use_tls && settings->protocol == OUTBOUND_TROJAN &&
+            password == (1u << PASSWORD_HASH))
+            return true;
+        fprintf(stderr, "Cray: Trojan and AnyTLS require TLS and a password\n");
+        return false;
+    case OUTBOUND_HTTP:
+    case OUTBOUND_SOCKS:
+        if (!password && !(present & (1u << USERNAME)))
+            return true;
+        if (password != (1u << PASSWORD) || !settings->upstream_username[0] ||
+            !secrets->password[0] || strlen(secrets->password) > MAX_PROXY_CREDENTIAL ||
+            (settings->protocol == OUTBOUND_HTTP && strchr(settings->upstream_username, ':'))) {
+            fprintf(stderr, "Cray: invalid upstream proxy username or password\n");
+            return false;
+        }
+        memcpy(settings->upstream_password, secrets->password, strlen(secrets->password) + 1);
+        return true;
+    case OUTBOUND_SHADOWSOCKS:
+        if ((password & (1u << PASSWORD_HASH)) ||
+            !shadowsocks_configure(settings, secrets->method, secrets->password)) {
+            fprintf(stderr, "Cray: invalid Shadowsocks method or password\n");
+            return false;
+        }
+        return true;
+    default:
+        return password == 0;
+    }
 }
 
 bool read_settings(Settings *settings, const wchar_t *file)
@@ -492,7 +608,9 @@ bool read_settings(Settings *settings, const wchar_t *file)
             settings->verify_tls = true;
             settings->protocol = OUTBOUND_TROJAN;
             settings->vmess_security = VMESS_SECURITY_AES_128_GCM;
-            valid = parse_settings(settings, &json);
+            OutboundSecrets secrets = { 0 };
+            valid = parse_settings(settings, &json, &secrets);
+            SecureZeroMemory(&secrets, sizeof(secrets));
             if (valid && settings->use_tls && !settings->sni[0])
                 memcpy(settings->sni, settings->server, strlen(settings->server) + 1);
         }
@@ -502,6 +620,6 @@ bool read_settings(Settings *settings, const wchar_t *file)
     if (!from_stdin)
         fclose(stream);
     if (!valid)
-        fprintf(stderr, "Cray: invalid config (expected UTF-8 JSON and distinct listener ports)\n");
+        fprintf(stderr, "Cray: invalid config (expected UTF-8 JSON and valid listener settings)\n");
     return valid;
 }

@@ -15,7 +15,6 @@ public partial class AddServerWindow
         btnGUID.Click += btnGUID_Click;
         btnGUID5.Click += btnGUID_Click;
 
-        cmbCoreType.ItemsSource = Global.CoreTypes.AppendEmpty();
         cmbNetwork.ItemsSource = Global.Networks;
 
         cmbHeaderTypeRaw.ItemsSource = new List<string> { Global.None, Global.RawHeaderHttp };
@@ -64,6 +63,15 @@ public partial class AddServerWindow
                             break;
 
                         case EConfigType.Shadowsocks:
+                            this.WhenAnyValue(v => v.ViewModel.CoreType)
+                                .Subscribe(coreName =>
+                                {
+                                    var coreType = Enum.TryParse(coreName, out ECoreType selected)
+                                        ? selected
+                                        : AppManager.Instance.GetCoreType(null, EConfigType.Shadowsocks);
+                                    cmbSecurity3.ItemsSource = AppManager.Instance.GetShadowsocksSecurities(coreType);
+                                })
+                                .DisposeWith(currentTypeDisposables);
                             this.Bind(ViewModel, vm => vm.SelectedSource.Password, v => v.txtId3.Text).DisposeWith(currentTypeDisposables);
                             this.Bind(ViewModel, vm => vm.SsMethod, v => v.cmbSecurity3.Text).DisposeWith(currentTypeDisposables);
                             this.Bind(ViewModel, vm => vm.Uot, v => v.togUotEnabled3.IsChecked).DisposeWith(currentTypeDisposables);
@@ -207,6 +215,7 @@ public partial class AddServerWindow
     private void InitializeData(ProfileItem profileItem)
     {
         Title = $"{profileItem.ConfigType}";
+        cmbCoreType.ItemsSource = Global.GetCoreTypes(profileItem.ConfigType).ToList().AppendEmpty();
         var lstStreamSecurity = new List<string> { string.Empty, Global.StreamSecurity };
         switch (profileItem.ConfigType)
         {
@@ -217,7 +226,6 @@ public partial class AddServerWindow
 
             case EConfigType.Shadowsocks:
                 gridSs.Visibility = Visibility.Visible;
-                cmbSecurity3.ItemsSource = AppManager.Instance.GetShadowsocksSecurities(profileItem);
                 break;
 
             case EConfigType.SOCKS:
@@ -274,8 +282,6 @@ public partial class AddServerWindow
                 gridAnytls.Visibility = Visibility.Visible;
                 sepa2.Visibility = Visibility.Collapsed;
                 gridTransport.Visibility = Visibility.Collapsed;
-                cmbCoreType.IsEnabled = false;
-                lstStreamSecurity.Add(Global.StreamSecurityReality);
                 gridFinalmask.Visibility = Visibility.Collapsed;
                 break;
 

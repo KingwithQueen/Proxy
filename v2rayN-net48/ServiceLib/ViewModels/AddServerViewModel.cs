@@ -296,7 +296,7 @@ public partial class AddServerViewModel : MyReactiveObject, ICloseable
         {
             SelectedSource = JsonUtils.DeepCopy(profileItem);
         }
-        CoreType = SelectedSource?.CoreType?.ToString();
+        CoreType = SelectedSource?.CoreType is ECoreType.sing_box ? null : SelectedSource?.CoreType?.ToString();
         AllowInsecure = SelectedSource?.GetAllowInsecure() == true;
         MuxEnabled = SelectedSource?.MuxEnabled == true;
         Cert = SelectedSource?.Cert ?? string.Empty;
@@ -364,9 +364,13 @@ public partial class AddServerViewModel : MyReactiveObject, ICloseable
             NoticeManager.Instance.Enqueue(ResUI.FillCorrectServerPort);
             return;
         }
+        var selectedCoreType = CoreType.IsNullOrEmpty() ? (ECoreType?)null : (ECoreType)Enum.Parse(typeof(ECoreType), CoreType);
+        var resolvedCoreType = selectedCoreType ?? AppManager.Instance.GetCoreType(null, SelectedSource.ConfigType);
+        var passwordOptional = SelectedSource.ConfigType == EConfigType.Shadowsocks &&
+            resolvedCoreType == ECoreType.Cray && string.Equals(SsMethod?.Trim(), Global.None, StringComparison.OrdinalIgnoreCase);
         if (SelectedSource.ConfigType == EConfigType.Shadowsocks)
         {
-            if (SelectedSource.Password.IsNullOrEmpty())
+            if (!passwordOptional && SelectedSource.Password.IsNullOrEmpty())
             {
                 NoticeManager.Instance.Enqueue(ResUI.FillPassword);
                 return;
@@ -377,7 +381,7 @@ public partial class AddServerViewModel : MyReactiveObject, ICloseable
                 return;
             }
         }
-        if (SelectedSource.ConfigType is not EConfigType.SOCKS and not EConfigType.HTTP)
+        if (!passwordOptional && SelectedSource.ConfigType is not EConfigType.SOCKS and not EConfigType.HTTP)
         {
             if (SelectedSource.Password.IsNullOrEmpty())
             {
@@ -400,7 +404,7 @@ public partial class AddServerViewModel : MyReactiveObject, ICloseable
             NoticeManager.Instance.Enqueue(ResUI.InvalidHttpOutboundHeaders);
             return;
         }
-        SelectedSource.CoreType = CoreType.IsNullOrEmpty() ? null : (ECoreType)Enum.Parse(typeof(ECoreType), CoreType);
+        SelectedSource.CoreType = selectedCoreType;
         SelectedSource.AllowInsecure = AllowInsecure ? Global.StringTrue : Global.StringFalse;
         SelectedSource.MuxEnabled = MuxEnabled;
         SelectedSource.Cert = Cert.IsNullOrEmpty() ? string.Empty : Cert;
@@ -455,6 +459,12 @@ public partial class AddServerViewModel : MyReactiveObject, ICloseable
             MasqueHeaders = MasqueHeaders.NullIfEmpty(),
         });
         SelectedSource.SetTransportExtra(transport);
+
+        if (resolvedCoreType == ECoreType.Cray && CrayConfig.ValidateNode(SelectedSource) is { } error)
+        {
+            NoticeManager.Instance.Enqueue(error);
+            return;
+        }
 
         if (await ConfigHandler.AddServer(_config, SelectedSource) == 0)
         {

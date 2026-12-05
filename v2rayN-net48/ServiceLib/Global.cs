@@ -316,6 +316,18 @@ public class Global
         "Xray"
     ];
 
+    public static IEnumerable<string> GetCoreTypes(EConfigType configType)
+    {
+        if (configType != EConfigType.Anytls)
+        {
+            yield return nameof(ECoreType.Xray);
+        }
+        if (CrayConfig.Supports(configType))
+        {
+            yield return nameof(ECoreType.Cray);
+        }
+    }
+
     public static readonly HashSet<EConfigType> XraySupportConfigType =
     [
         EConfigType.VMess,

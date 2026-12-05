@@ -100,7 +100,8 @@ public class ProfileItem
                 break;
 
             case EConfigType.Shadowsocks:
-                if (Password.IsNullOrEmpty())
+                if (Password.IsNullOrEmpty() && !CrayConfig.IsPasswordOptional(this,
+                    AppManager.Instance.GetCoreType(this, EConfigType.Shadowsocks)))
                 {
                     return false;
                 }

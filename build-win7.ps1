@@ -4,11 +4,24 @@ param(
     [string] $VisualStudioPath,
     [ValidateSet('x86', 'x64')]
     [string[]] $Architecture = @('x86', 'x64'),
+    [ValidateSet('Legacy', 'Net48')]
+    [string] $Client = 'Legacy',
+    [string] $XrayArchive,
     [switch] $SkipArchives
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
+$modern = $Client -eq 'Net48'
+if ($modern -and -not $PSBoundParameters.ContainsKey('Architecture')) {
+    $Architecture = @('x64')
+}
+if ($modern -and ($Architecture.Count -ne 1 -or $Architecture[0] -ne 'x64')) {
+    throw 'The v2rayN 7.25.6 package targets x64.'
+}
+if ($XrayArchive -and -not $modern) {
+    throw '-XrayArchive applies to the Net48 client package.'
+}
 if (-not $PSBoundParameters.ContainsKey('ToolsRoot')) {
     $ToolsRoot = $env:CRAY_TOOLS_ROOT
     if (-not $ToolsRoot) { $ToolsRoot = Join-Path $repo '.tools\win7' }
@@ -82,14 +95,17 @@ if (-not (Test-Path -LiteralPath $ninja -PathType Leaf)) {
 if (-not $cmake -or -not $ninja) {
     throw 'Install CMake and Ninja with Visual Studio or put their executables on PATH.'
 }
-$guiRoot = Join-Path $repo 'v2rayN-win7'
+$guiRoot = Join-Path $repo $(if ($modern) { 'v2rayN-net48' } else { 'v2rayN-win7' })
 $gui = Join-Path $guiRoot 'v2rayN\v2rayN.csproj'
 $guiLicense = Join-Path $guiRoot 'LICENSE'
 $crayLicense = Join-Path $repo 'Cray\LICENSE'
 $mbedtlsLicense = Join-Path $mbedtls 'LICENSE'
-$usage = Join-Path $repo 'docs\Usage-Win7.md'
-$packageDocs = @('Build-Win7.md', 'Xray-Win7.md', 'AnyTLS-Win7.md') | ForEach-Object {
+$usage = if ($modern) { Join-Path $guiRoot 'README.md' } else { Join-Path $repo 'docs\Usage-Win7.md' }
+$packageDocs = @('Build-Win7.md', 'Xray-Win7.md', 'AnyTLS-Win7.md', 'Protocol-Compatibility.md') | ForEach-Object {
     Join-Path $repo "docs\$_"
+}
+if ($modern) {
+    $packageDocs += Join-Path $repo 'docs\Usage-Win7.md'
 }
 $compilers = @{
     x86 = Join-Path $llvmBin 'i686-w64-mingw32-clang.exe'
@@ -105,11 +121,7 @@ foreach ($required in $requiredFiles) {
     }
 }
 
-$staging = Join-Path $buildRoot ([Guid]::NewGuid().ToString('N'))
-$guiOutput = Join-Path $staging 'gui'
-New-Item -ItemType Directory -Path $guiOutput, $dist -Force | Out-Null
-
-try {
+function Build-LegacyClient {
     # Full Framework MSBuild preserves the upstream WinForms resource format.
     $previousSdkPath = $env:MSBuildSDKsPath
     $previousDotnetRoot = $env:DOTNET_ROOT
@@ -131,6 +143,41 @@ try {
         $env:DOTNET_ROOT = $previousDotnetRoot
         $env:MSBuildEnableWorkloadResolver = $previousWorkloadResolver
     }
+}
+
+function Get-Win7Xray {
+    $expected = 'DF87EF380C58D3E2286B4E49834F4B6A4819A8155EBF9124B4610B0D8148AF7E'
+    $source = $XrayArchive
+    if (-not $source) {
+        $source = Join-Path $staging 'Xray-win7-64.zip'
+        $download = @{
+            Uri = 'https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-win7-64.zip'
+            OutFile = $source
+            TimeoutSec = 120
+            UseBasicParsing = $true
+        }
+        Invoke-WebRequest @download
+    }
+    if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $expected) {
+        throw "Unexpected SHA-256 for the Xray Win7 x64 package: $source"
+    }
+    $directory = Join-Path $staging 'xray'
+    [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $source).Path, $directory)
+    return $directory
+}
+
+$staging = Join-Path $buildRoot ([Guid]::NewGuid().ToString('N'))
+$guiOutput = Join-Path $staging 'gui'
+New-Item -ItemType Directory -Path $guiOutput, $dist -Force | Out-Null
+
+try {
+    if ($modern) {
+        Invoke-BuildTool (Join-Path $sdk 'dotnet.exe') @(
+            'build', $gui, '-c', 'Release', '-o', $guiOutput, '--nologo'
+        )
+    } else {
+        Build-LegacyClient
+    }
 
     if (-not (Test-Path -LiteralPath (Join-Path $guiOutput 'v2rayN.exe') -PathType Leaf)) {
         throw 'The GUI build did not produce v2rayN.exe.'
@@ -146,6 +193,9 @@ try {
     Copy-NuGetNotices $assetsFile $notices
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if ($modern) {
+        $xraySource = Get-Win7Xray
+    }
     foreach ($arch in $Architecture) {
         $compiler = $compilers[$arch]
         $coreBuild = Join-Path $buildRoot "Cray-$arch"
@@ -158,13 +208,28 @@ try {
         )
         Invoke-BuildTool $cmake @('--build', $coreBuild)
 
-        $name = "v2rayN-5.39-Cray-Win7-SP1-$arch"
+        $name = if ($modern) { "v2rayN-7.25.6-Cray-Xray-Win7-SP1-$arch" } else { "v2rayN-5.39-Cray-Win7-SP1-$arch" }
         $package = Join-Path $staging $name
         $licenses = Join-Path $package 'licenses'
         $docs = Join-Path $package 'docs'
         New-Item -ItemType Directory -Path $package | Out-Null
         Get-ChildItem -LiteralPath $guiOutput | Copy-Item -Destination $package -Recurse
-        Copy-Item -LiteralPath (Join-Path $coreBuild 'Cray.exe') -Destination $package
+        $crayExe = Join-Path $coreBuild 'Cray.exe'
+        if ($modern) {
+            $bin = Join-Path $package 'bin'
+            $crayBin = Join-Path $bin 'cray'
+            $xrayBin = Join-Path $bin 'xray'
+            New-Item -ItemType Directory -Path $crayBin, $xrayBin -Force | Out-Null
+            Copy-Item -LiteralPath $crayExe -Destination $crayBin
+            foreach ($file in 'xray.exe', 'wintun.dll', 'LICENSE', 'LICENSE-Wintun') {
+                Copy-Item -LiteralPath (Join-Path $xraySource $file) -Destination $xrayBin
+            }
+            foreach ($file in 'geoip.dat', 'geosite.dat') {
+                Copy-Item -LiteralPath (Join-Path $xraySource $file) -Destination $bin
+            }
+        } else {
+            Copy-Item -LiteralPath $crayExe -Destination $package
+        }
         Copy-Item -LiteralPath $usage -Destination (Join-Path $package 'README.md')
         New-Item -ItemType Directory -Path $docs | Out-Null
         Copy-Item -LiteralPath $packageDocs -Destination $docs

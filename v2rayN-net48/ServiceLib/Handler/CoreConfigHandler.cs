@@ -13,7 +13,11 @@ public static class CoreConfigHandler
         var result = new RetResult();
         var node = context.Node;
 
-        if (node.ConfigType == EConfigType.Custom)
+        if (context.RunCoreType == ECoreType.Cray)
+        {
+            result = CrayConfig.Generate(node, AppManager.Instance.GetLocalPort(EInboundProtocol.socks));
+        }
+        else if (node.ConfigType == EConfigType.Custom)
         {
             result = node.CoreType switch
             {

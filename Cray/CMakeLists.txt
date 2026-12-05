@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.20)
-project(Cray VERSION 1.0.0 LANGUAGES C)
+project(Cray VERSION 1.1.0 LANGUAGES C)
 
 if(NOT WIN32)
     message(FATAL_ERROR "Cray targets Windows.")
@@ -22,8 +22,11 @@ add_subdirectory("${MBEDTLS_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/mbedtls")
 target_include_directories(mbedcrypto PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>")
 target_compile_definitions(mbedcrypto PUBLIC MBEDTLS_USER_CONFIG_FILE="mbedtls_user_config.h")
 
-add_executable(Cray main.c config.c proxy.c tls.c vmess.c vless.c anytls.c)
+add_executable(Cray main.c config.c proxy.c tls.c vmess.c vless.c anytls.c
+    classic_proxy.c shadowsocks.c shadowsocks_2022.c http_upgrade.c
+    dns_stream.c vendor/blake3/blake3_portable.c)
 target_compile_features(Cray PRIVATE c_std_11)
+target_compile_definitions(Cray PRIVATE CRAY_VERSION="${PROJECT_VERSION}")
 target_link_libraries(Cray PRIVATE mbedtls mbedx509 mbedcrypto ws2_32 crypt32 bcrypt)
 if(MSVC)
     target_compile_options(Cray PRIVATE /W4 /utf-8)

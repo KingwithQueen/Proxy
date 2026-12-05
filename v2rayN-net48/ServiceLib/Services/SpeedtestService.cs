@@ -241,6 +241,17 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
     private async Task RunRealPingBatchAsync(List<ServerTestItem> lstSelected,
         ConcurrentDictionary<string, byte> completedIds, int pageSize = 0, CancellationToken ct = default)
     {
+        var crayItems = lstSelected.Where(item => item.CoreType == ECoreType.Cray).ToList();
+        if (crayItems.Count > 0)
+        {
+            await RunMixedTestAsync(crayItems, completedIds, _config.SpeedTestItem.MixedConcurrencyCount, false, ct);
+            lstSelected = lstSelected.Where(item => item.CoreType != ECoreType.Cray).ToList();
+        }
+        if (lstSelected.Count == 0)
+        {
+            return;
+        }
+
         if (pageSize <= 0)
         {
             pageSize = Math.Min(lstSelected.Count, _speedTestPageSize);
@@ -340,6 +351,17 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
     private async Task RunUdpTestBatchAsync(List<ServerTestItem> lstSelected,
         ConcurrentDictionary<string, byte> completedIds, int pageSize = 0, CancellationToken ct = default)
     {
+        foreach (var item in lstSelected.Where(item => item.CoreType == ECoreType.Cray))
+        {
+            await UpdateFunc(item.IndexId, ResUI.SpeedtestingSkip);
+            completedIds.TryAdd(item.IndexId, 0);
+        }
+        lstSelected = lstSelected.Where(item => item.CoreType != ECoreType.Cray).ToList();
+        if (lstSelected.Count == 0)
+        {
+            return;
+        }
+
         if (pageSize <= 0)
         {
             pageSize = Math.Min(lstSelected.Count, _speedTestPageSize);
@@ -447,7 +469,7 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
             ProcessService processService = null;
             try
             {
-                processService = await CoreManager.Instance.LoadCoreConfigSpeedtest(it);
+                processService = await CoreManager.Instance.LoadCoreConfigSpeedtest(it, innerCt);
                 if (processService is null)
                 {
                     await UpdateFunc(it.IndexId, "", ResUI.FailedToRunCore);

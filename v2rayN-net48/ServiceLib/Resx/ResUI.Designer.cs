@@ -24,6 +24,19 @@ namespace ServiceLib.Resx {
     [global::System.Runtime.CompilerServices.CompilerGeneratedAttribute()]
     public class ResUI {
         
+        public static string CrayTcpOnly => ResourceManager.GetString(nameof(CrayTcpOnly), resourceCulture);
+        public static string CrayUnsupportedNodeOptions => ResourceManager.GetString(nameof(CrayUnsupportedNodeOptions), resourceCulture);
+        public static string CrayUnsupportedTlsOptions => ResourceManager.GetString(nameof(CrayUnsupportedTlsOptions), resourceCulture);
+        public static string CrayRequiresUuid => ResourceManager.GetString(nameof(CrayRequiresUuid), resourceCulture);
+        public static string CrayUnsupportedVmessOptions => ResourceManager.GetString(nameof(CrayUnsupportedVmessOptions), resourceCulture);
+        public static string CrayUnsupportedVlessEncryption => ResourceManager.GetString(nameof(CrayUnsupportedVlessEncryption), resourceCulture);
+        public static string CrayUnsupportedShadowsocksMethod => ResourceManager.GetString(nameof(CrayUnsupportedShadowsocksMethod), resourceCulture);
+        public static string CrayInvalidShadowsocks2022Keys => ResourceManager.GetString(nameof(CrayInvalidShadowsocks2022Keys), resourceCulture);
+        public static string CrayRequiresCredentialsPair => ResourceManager.GetString(nameof(CrayRequiresCredentialsPair), resourceCulture);
+        public static string CrayLoopbackOnly => ResourceManager.GetString(nameof(CrayLoopbackOnly), resourceCulture);
+        public static string CrayNoProxyChain => ResourceManager.GetString(nameof(CrayNoProxyChain), resourceCulture);
+        public static string CrayNotReady => ResourceManager.GetString(nameof(CrayNotReady), resourceCulture);
+
         private static global::System.Resources.ResourceManager resourceMan;
         
         private static global::System.Globalization.CultureInfo resourceCulture;

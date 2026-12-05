@@ -4,6 +4,7 @@ public class ProcessService : IDisposable
 {
     private readonly Process _process;
     private readonly Func<bool, string, Task>? _updateFunc;
+    private bool _started;
     private bool _isDisposed;
 
     public int Id => _process.Id;
@@ -55,18 +56,65 @@ public class ProcessService : IDisposable
 
     public async Task StartAsync(string pwd = null)
     {
-        _process.Start();
-
-        if (_process.StartInfo.RedirectStandardOutput)
-        {
-            _process.BeginOutputReadLine();
-            _process.BeginErrorReadLine();
-        }
+        Start();
 
         if (_process.StartInfo.RedirectStandardInput)
         {
             await Task.Delay(10);
             await _process.StandardInput.WriteLineAsync(pwd);
+        }
+    }
+
+    public async Task StartWithConfigAsync(string config, string readyMessage, string failureMessage, CancellationToken cancellationToken)
+    {
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnOutput(object sender, DataReceivedEventArgs e)
+        {
+            if (e.Data == readyMessage)
+            {
+                ready.TrySetResult(true);
+            }
+        }
+
+        void OnExited(object sender, EventArgs e) => ready.TrySetResult(false);
+
+        _process.OutputDataReceived += OnOutput;
+        _process.ErrorDataReceived += OnOutput;
+        _process.Exited += OnExited;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Start();
+            using (var input = _process.StandardInput.BaseStream)
+            {
+                var bytes = Encoding.UTF8.GetBytes(config);
+                await input.WriteAsync(bytes, 0, bytes.Length, cancellationToken);
+            }
+
+            var winner = await Task.WhenAny(ready.Task, Task.Delay(TimeSpan.FromSeconds(10), cancellationToken));
+            cancellationToken.ThrowIfCancellationRequested();
+            if (winner != ready.Task || !await ready.Task || _process.HasExited)
+            {
+                throw new InvalidOperationException(failureMessage);
+            }
+        }
+        finally
+        {
+            _process.OutputDataReceived -= OnOutput;
+            _process.ErrorDataReceived -= OnOutput;
+            _process.Exited -= OnExited;
+        }
+    }
+
+    private void Start()
+    {
+        _process.Start();
+        _started = true;
+
+        if (_process.StartInfo.RedirectStandardOutput)
+        {
+            _process.BeginOutputReadLine();
+            _process.BeginErrorReadLine();
         }
     }
 
@@ -142,7 +190,7 @@ public class ProcessService : IDisposable
 
         try
         {
-            if (!_process.HasExited)
+            if (_started && !_process.HasExited)
             {
                 try
                 {
@@ -157,12 +205,14 @@ public class ProcessService : IDisposable
 
                 _process.Kill();
             }
-
-            _process.Dispose();
         }
         catch (Exception ex)
         {
             _updateFunc?.Invoke(true, ex.Message);
+        }
+        finally
+        {
+            _process.Dispose();
         }
 
         _isDisposed = true;

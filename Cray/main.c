@@ -8,7 +8,7 @@
 
 typedef struct {
     SOCKET socket;
-    bool http;
+    ListenerProtocol protocol;
 } Client;
 
 static Settings settings;
@@ -23,7 +23,7 @@ static unsigned int __stdcall serve_client(void *argument)
     BOOL nodelay = TRUE;
     setsockopt(client.socket, IPPROTO_TCP, TCP_NODELAY, (const char *)&nodelay, sizeof(nodelay));
     if (!set_nonblocking(client.socket) ||
-        !read_local_request(client.socket, client.http, &request))
+        !read_local_request(client.socket, client.protocol, &request))
         goto done;
 
     serve_upstream(client.socket, &request, &tls, &settings);
@@ -56,7 +56,7 @@ static SOCKET start_listener(unsigned short port)
     return INVALID_SOCKET;
 }
 
-static bool accept_client(SOCKET listener, bool http)
+static bool accept_client(SOCKET listener, ListenerProtocol protocol)
 {
     SOCKET socket = accept(listener, NULL, NULL);
     if (socket == INVALID_SOCKET) {
@@ -67,7 +67,7 @@ static bool accept_client(SOCKET listener, bool http)
         Client *client = malloc(sizeof(*client));
         if (client) {
             client->socket = socket;
-            client->http = http;
+            client->protocol = protocol;
             uintptr_t thread = _beginthreadex(NULL, 0, serve_client, client, 0, NULL);
             if (thread) {
                 CloseHandle((HANDLE)thread);
@@ -81,7 +81,7 @@ static bool accept_client(SOCKET listener, bool http)
     return true;
 }
 
-static bool listen_clients(SOCKET socks, SOCKET http)
+static bool listen_clients(SOCKET socks, SOCKET http, SOCKET mixed)
 {
     fd_set reads;
     FD_ZERO(&reads);
@@ -89,11 +89,18 @@ static bool listen_clients(SOCKET socks, SOCKET http)
         FD_SET(socks, &reads);
     if (http != INVALID_SOCKET)
         FD_SET(http, &reads);
+    if (mixed != INVALID_SOCKET)
+        FD_SET(mixed, &reads);
     if (select(0, &reads, NULL, NULL, NULL) == SOCKET_ERROR)
         return false;
-    if (socks != INVALID_SOCKET && FD_ISSET(socks, &reads) && !accept_client(socks, false))
+    if (socks != INVALID_SOCKET && FD_ISSET(socks, &reads) &&
+        !accept_client(socks, LISTENER_SOCKS))
         return false;
-    return http == INVALID_SOCKET || !FD_ISSET(http, &reads) || accept_client(http, true);
+    if (http != INVALID_SOCKET && FD_ISSET(http, &reads) &&
+        !accept_client(http, LISTENER_HTTP))
+        return false;
+    return mixed == INVALID_SOCKET || !FD_ISSET(mixed, &reads) ||
+           accept_client(mixed, LISTENER_MIXED);
 }
 
 static void usage(FILE *out)
@@ -105,7 +112,7 @@ static void usage(FILE *out)
 int wmain(int argc, wchar_t **argv)
 {
     if (argc == 2 && wcscmp(argv[1], L"--version") == 0) {
-        puts("Cray 1.0.0");
+        puts("Cray " CRAY_VERSION);
         return 0;
     }
     if (argc == 2 && wcscmp(argv[1], L"--help") == 0) {
@@ -129,7 +136,7 @@ int wmain(int argc, wchar_t **argv)
         return 1;
     }
 
-    SOCKET socks = INVALID_SOCKET, http = INVALID_SOCKET;
+    SOCKET socks = INVALID_SOCKET, http = INVALID_SOCKET, mixed = INVALID_SOCKET;
     if (settings.socks_port) {
         socks = start_listener(settings.socks_port);
         if (socks == INVALID_SOCKET) {
@@ -146,9 +153,17 @@ int wmain(int argc, wchar_t **argv)
             goto cleanup;
         }
     }
+    if (settings.mixed_port) {
+        mixed = start_listener(settings.mixed_port);
+        if (mixed == INVALID_SOCKET) {
+            fprintf(stderr, "Cray: cannot listen on mixed SOCKS/HTTP 127.0.0.1:%u (Winsock %d)\n",
+                    settings.mixed_port, WSAGetLastError());
+            goto cleanup;
+        }
+    }
     fputs("Cray: ready\n", stderr);
     fflush(stderr);
-    while (listen_clients(socks, http))
+    while (listen_clients(socks, http, mixed))
         ;
     fprintf(stderr, "Cray: listener stopped (Winsock %d)\n", WSAGetLastError());
 
@@ -157,6 +172,8 @@ cleanup:
         closesocket(socks);
     if (http != INVALID_SOCKET)
         closesocket(http);
+    if (mixed != INVALID_SOCKET)
+        closesocket(mixed);
     /* 仍有线程使用共享 TLS 配置时，由进程退出统一释放资源。 */
     if (InterlockedCompareExchange(&active_workers, 0, 0) == 0) {
         if (settings.use_tls)

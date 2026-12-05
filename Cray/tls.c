@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "core.h"
 #include "anytls.h"
+#include "classic_proxy.h"
+#include "dns_stream.h"
+#include "http_upgrade.h"
+#include "shadowsocks.h"
 #include "vless.h"
 #include "vmess.h"
 
@@ -31,6 +35,8 @@ typedef struct {
 
 _Static_assert((int)ANYTLS_WRITE_OVERHEAD >= (int)VMESS_WRITE_OVERHEAD,
                "upload buffer must also fit encoded VMess data");
+_Static_assert((int)ANYTLS_WRITE_OVERHEAD >= (int)SHADOWSOCKS_WRITE_OVERHEAD,
+               "upload buffer must also fit encoded Shadowsocks data");
 
 typedef struct {
     mbedtls_ssl_context context;
@@ -40,6 +46,8 @@ typedef struct {
     VmessSession *vmess;
     VlessSession vless;
     AnyTlsSession *anytls;
+    ShadowsocksSession *shadowsocks;
+    DnsFrame dns_query, dns_reply;
     UploadBuffer *output;
     int read_status;
 } UpstreamSession;
@@ -233,7 +241,7 @@ static bool ip_matches_certificate(const mbedtls_x509_crt *cert, const void *ip,
     return false;
 }
 
-static SOCKET connect_server(const Settings *settings, ULONGLONG deadline)
+static SOCKET connect_server(const char *host, unsigned short server_port, ULONGLONG deadline)
 {
     ADDRINFOA hints = { 0 };
     ADDRINFOA *addresses = NULL;
@@ -242,8 +250,8 @@ static SOCKET connect_server(const Settings *settings, ULONGLONG deadline)
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_protocol = IPPROTO_TCP;
-    snprintf(port, sizeof(port), "%u", settings->server_port);
-    if (getaddrinfo(settings->server, port, &hints, &addresses)) {
+    snprintf(port, sizeof(port), "%u", server_port);
+    if (getaddrinfo(host, port, &hints, &addresses)) {
         fprintf(stderr, "Cray: could not resolve the upstream server\n");
         return INVALID_SOCKET;
     }
@@ -303,14 +311,16 @@ static bool stream_wait(const UpstreamSession *session, int status, ULONGLONG de
 }
 
 static bool stream_connect(UpstreamSession *session, const TlsConfig *tls,
-                           const Settings *settings)
+                           const Settings *settings, const Destination *target)
 {
     ULONGLONG deadline = GetTickCount64() + HANDSHAKE_TIMEOUT;
     unsigned char ip[16];
     size_t ip_size = 0;
     mbedtls_ssl_init(&session->context);
     session->use_tls = settings->use_tls;
-    session->socket = connect_server(settings, deadline);
+    bool direct = settings->protocol == OUTBOUND_FREEDOM;
+    session->socket = connect_server(direct ? target->host : settings->server,
+                                     direct ? target->port : settings->server_port, deadline);
     if (session->socket == INVALID_SOCKET || !settings->use_tls)
         return session->socket != INVALID_SOCKET;
 
@@ -362,6 +372,8 @@ static void stream_close(UpstreamSession *session)
         vmess_close(session->vmess);
     if (session->anytls)
         anytls_close(session->anytls);
+    if (session->shadowsocks)
+        shadowsocks_close(session->shadowsocks);
     mbedtls_ssl_free(&session->context);
     if (session->socket != INVALID_SOCKET)
         closesocket(session->socket);
@@ -389,6 +401,38 @@ static int stream_finish(UpstreamSession *session)
     return shutdown(session->socket, SD_SEND) ? MBEDTLS_ERR_NET_SEND_FAILED : 0;
 }
 
+static bool handshake_write(void *opaque, const void *data, size_t size, ULONGLONG deadline)
+{
+    UpstreamSession *session = opaque;
+    const unsigned char *cursor = data;
+    while (size && GetTickCount64() < deadline) {
+        int sent = stream_write(session, cursor, size);
+        if (sent > 0) {
+            cursor += sent;
+            size -= (size_t)sent;
+        } else if (!stream_wait(session, sent, deadline)) {
+            return false;
+        }
+    }
+    return size == 0;
+}
+
+static bool handshake_read(void *opaque, void *data, size_t size, ULONGLONG deadline)
+{
+    UpstreamSession *session = opaque;
+    unsigned char *cursor = data;
+    while (size && GetTickCount64() < deadline) {
+        int received = stream_read(session, cursor, size);
+        if (received > 0) {
+            cursor += received;
+            size -= (size_t)received;
+        } else if (!stream_wait(session, received, deadline)) {
+            return false;
+        }
+    }
+    return size == 0;
+}
+
 static bool send_upstream(void *opaque, const void *data, size_t size)
 {
     UpstreamSession *session = opaque;
@@ -407,20 +451,7 @@ static bool send_upstream(void *opaque, const void *data, size_t size)
         return true;
     }
 
-    ULONGLONG deadline = GetTickCount64() + HANDSHAKE_TIMEOUT;
-    const unsigned char *cursor = data;
-    while (size && GetTickCount64() < deadline) {
-        int sent = stream_write(session, cursor, size);
-        if (sent > 0) {
-            cursor += sent;
-            size -= (size_t)sent;
-        } else if (!stream_wait(session, sent, deadline)) {
-            if (sent != MBEDTLS_ERR_SSL_WANT_READ && sent != MBEDTLS_ERR_SSL_WANT_WRITE)
-                tls_error("cannot write to the upstream server", sent);
-            return false;
-        }
-    }
-    return size == 0;
+    return handshake_write(session, data, size, GetTickCount64() + HANDSHAKE_TIMEOUT);
 }
 
 static bool send_trojan_request(UpstreamSession *session, const Settings *settings,
@@ -518,6 +549,15 @@ static int read_proxy_data(UpstreamSession *session, unsigned char *data, size_t
     case OUTBOUND_ANYTLS:
         result = anytls_read(session->anytls, data, size, recv_upstream);
         break;
+    case OUTBOUND_SHADOWSOCKS:
+        result = shadowsocks_read(session->shadowsocks, data, size, recv_upstream);
+        break;
+    case OUTBOUND_DNS:
+        result = stream_read(session, data, size);
+        if ((result > 0 && !dns_validate(&session->dns_reply, data, (size_t)result, true)) ||
+            (result == 0 && !dns_frame_finished(&session->dns_reply)))
+            return -1;
+        return result;
     default:
         return stream_read(session, data, size);
     }
@@ -528,6 +568,10 @@ static bool queue_upload(UpstreamSession *session, const unsigned char *data, si
 {
     if (session->anytls)
         return anytls_send(session->anytls, data, size);
+    if (session->shadowsocks)
+        return shadowsocks_send(session->shadowsocks, data, size);
+    if (session->protocol == OUTBOUND_DNS && !dns_validate(&session->dns_query, data, size, false))
+        return false;
     return session->vmess ? vmess_send(session->vmess, data, size)
                           : send_upstream(session, data, size);
 }
@@ -632,7 +676,8 @@ static void relay(SOCKET local, UpstreamSession *session, LocalRequest *request,
                     break;
                 progress = true;
             } else if (!received) {
-                if (request->body.mode != BODY_TUNNEL)
+                if (request->body.mode != BODY_TUNNEL ||
+                    (session->protocol == OUTBOUND_DNS && !dns_frame_finished(&session->dns_query)))
                     break;
                 local_eof = true;
             } else if (WSAGetLastError() != WSAEWOULDBLOCK) {
@@ -683,9 +728,36 @@ static void relay(SOCKET local, UpstreamSession *session, LocalRequest *request,
 void serve_upstream(SOCKET local, LocalRequest *request, const TlsConfig *tls,
                     const Settings *settings)
 {
+    if (settings->protocol == OUTBOUND_BLACKHOLE) {
+        block_local(local, request->protocol);
+        return;
+    }
+    if (settings->protocol == OUTBOUND_DNS &&
+        (request->protocol == LOCAL_HTTP_FORWARD || request->target.port != 53)) {
+        block_local(local, request->protocol);
+        return;
+    }
     UpstreamSession session = { 0 };
     session.protocol = settings->protocol;
-    bool connected = stream_connect(&session, tls, settings);
+    bool connected = stream_connect(&session, tls, settings, &request->target);
+    ULONGLONG deadline = GetTickCount64() + HANDSHAKE_TIMEOUT;
+    bool needs_http_1 = settings->transport == TRANSPORT_HTTP_UPGRADE ||
+                        settings->protocol == OUTBOUND_HTTP;
+    if (connected && needs_http_1 && session.use_tls) {
+        const char *alpn = mbedtls_ssl_get_alpn_protocol(&session.context);
+        if (alpn && strcmp(alpn, "http/1.1") != 0) {
+            fprintf(stderr, "Cray: the upstream requires HTTP/1.1 ALPN\n");
+            connected = false;
+        }
+    }
+    if (connected && settings->transport == TRANSPORT_HTTP_UPGRADE) {
+        const char *host = settings->transport_host[0] ? settings->transport_host
+                          : settings->use_tls ? settings->sni : settings->server;
+        connected = http_upgrade_open(host, settings->transport_path, &session,
+                                      handshake_write, handshake_read, deadline);
+        if (!connected)
+            fprintf(stderr, "Cray: HTTPUpgrade handshake failed\n");
+    }
     if (connected) {
         switch (settings->protocol) {
         case OUTBOUND_VMESS:
@@ -702,6 +774,23 @@ void serve_upstream(SOCKET local, LocalRequest *request, const TlsConfig *tls,
             break;
         case OUTBOUND_TROJAN:
             connected = send_trojan_request(&session, settings, &request->target);
+            break;
+        case OUTBOUND_HTTP:
+            connected = http_proxy_open(settings, &request->target, &session,
+                                        handshake_write, handshake_read, deadline);
+            break;
+        case OUTBOUND_SOCKS:
+            connected = socks_proxy_open(settings, &request->target, &session,
+                                         handshake_write, handshake_read, deadline);
+            break;
+        case OUTBOUND_SHADOWSOCKS:
+            session.shadowsocks = shadowsocks_open(settings, &request->target, &session,
+                                                  send_upstream);
+            connected = session.shadowsocks != NULL;
+            break;
+        case OUTBOUND_FREEDOM:
+        case OUTBOUND_BLACKHOLE:
+        case OUTBOUND_DNS:
             break;
         }
     }

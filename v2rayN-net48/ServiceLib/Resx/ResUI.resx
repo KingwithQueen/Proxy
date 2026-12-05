@@ -1905,4 +1905,40 @@ The "Get Certificate" action may fail if a self-signed certificate is used or if
   <data name="menuAddMasqueServer" xml:space="preserve">
     <value>Add [MASQUE]</value>
   </data>
+  <data name="CrayTcpOnly" xml:space="preserve">
+    <value>Cray supports raw TCP without header obfuscation and HTTPUpgrade without early data.</value>
+  </data>
+  <data name="CrayUnsupportedNodeOptions" xml:space="preserve">
+    <value>Cray does not support this profile's multiplexing, UDP over TCP, flow, finalmask, or custom HTTP headers.</value>
+  </data>
+  <data name="CrayUnsupportedTlsOptions" xml:space="preserve">
+    <value>Cray cannot use the selected TLS options. Check transport security, fingerprint, certificate, ECH, and peer name settings.</value>
+  </data>
+  <data name="CrayRequiresUuid" xml:space="preserve">
+    <value>Cray requires a UUID in 8-4-4-4-12 format for VMess and VLESS.</value>
+  </data>
+  <data name="CrayUnsupportedVmessOptions" xml:space="preserve">
+    <value>Cray requires VMess AEAD with Alter ID 0 and a supported data encryption setting.</value>
+  </data>
+  <data name="CrayUnsupportedVlessEncryption" xml:space="preserve">
+    <value>Cray requires VLESS encryption to be none.</value>
+  </data>
+  <data name="CrayUnsupportedShadowsocksMethod" xml:space="preserve">
+    <value>Cray supports Shadowsocks classic AES-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305, none, and 2022 AES-GCM or ChaCha20-Poly1305.</value>
+  </data>
+  <data name="CrayInvalidShadowsocks2022Keys" xml:space="preserve">
+    <value>Check the Shadowsocks 2022 key. Supply a 16-byte key for AES-128 or 32-byte keys for AES-256 or ChaCha20. AES allows up to eight colon-separated identity keys before the user key. ChaCha20 takes one key.</value>
+  </data>
+  <data name="CrayRequiresCredentialsPair" xml:space="preserve">
+    <value>Enter both a username and a password for this proxy, or leave both blank. Each can use up to 255 UTF-8 bytes. HTTP Basic usernames cannot contain a colon.</value>
+  </data>
+  <data name="CrayLoopbackOnly" xml:space="preserve">
+    <value>Cray provides one unauthenticated local HTTP/SOCKS listener. Disable TUN, LAN access, local authentication and the second port to use Cray.</value>
+  </data>
+  <data name="CrayNoProxyChain" xml:space="preserve">
+    <value>Cray does not support a subscription's previous or next proxy. Remove the proxy chain or select Xray.</value>
+  </data>
+  <data name="CrayNotReady" xml:space="preserve">
+    <value>Cray did not report that the local proxy was ready. Check the core log and listening port.</value>
+  </data>
 </root>

@@ -19,6 +19,9 @@ enum {
     HANDSHAKE_TIMEOUT = 15000,
     IDLE_TIMEOUT = 300000,
     MAX_HTTP_HEADER = 32768,
+    MAX_TRANSPORT_PATH = 1024,
+    MAX_PROXY_CREDENTIAL = 255,
+    SHADOWSOCKS_MAX_IDENTITIES = 8,
     RELAY_BUFFER_SIZE = 16384,
     MAX_WORKERS = 128
 };
@@ -27,8 +30,30 @@ typedef enum {
     OUTBOUND_TROJAN,
     OUTBOUND_VMESS,
     OUTBOUND_VLESS,
-    OUTBOUND_ANYTLS
+    OUTBOUND_ANYTLS,
+    OUTBOUND_HTTP,
+    OUTBOUND_SOCKS,
+    OUTBOUND_SHADOWSOCKS,
+    OUTBOUND_FREEDOM,
+    OUTBOUND_BLACKHOLE,
+    OUTBOUND_DNS
 } OutboundProtocol;
+
+typedef enum {
+    SHADOWSOCKS_NONE,
+    SHADOWSOCKS_AES_128_GCM,
+    SHADOWSOCKS_AES_256_GCM,
+    SHADOWSOCKS_CHACHA20_POLY1305,
+    SHADOWSOCKS_XCHACHA20_POLY1305,
+    SHADOWSOCKS_2022_AES_128_GCM,
+    SHADOWSOCKS_2022_AES_256_GCM,
+    SHADOWSOCKS_2022_CHACHA20_POLY1305
+} ShadowsocksMethod;
+
+typedef enum {
+    TRANSPORT_RAW,
+    TRANSPORT_HTTP_UPGRADE
+} OutboundTransport;
 
 typedef enum {
     VMESS_SECURITY_AES_128_GCM = 3,
@@ -40,11 +65,20 @@ typedef enum {
 typedef struct {
     char server[MAX_HOST + 1];
     char sni[MAX_HOST + 1];
-    unsigned short server_port, socks_port, http_port;
+    unsigned short server_port, socks_port, http_port, mixed_port;
     char password_hash[AUTH_HEX_SIZE + 1];
     unsigned char anytls_password_hash[32];
     unsigned char uuid[16];
+    char upstream_username[MAX_PROXY_CREDENTIAL + 1];
+    char upstream_password[MAX_PROXY_CREDENTIAL + 1];
+    unsigned char shadowsocks_key[32];
+    unsigned char shadowsocks_identities[SHADOWSOCKS_MAX_IDENTITIES][32];
+    size_t shadowsocks_identity_count;
+    char transport_host[MAX_HOST + 1];
+    char transport_path[MAX_TRANSPORT_PATH + 1];
     OutboundProtocol protocol;
+    OutboundTransport transport;
+    ShadowsocksMethod shadowsocks_method;
     VmessSecurity vmess_security;
     wchar_t ca_file[1024];
     char alpn_storage[MAX_ALPN][256];
@@ -88,6 +122,12 @@ typedef enum {
     LOCAL_HTTP_FORWARD
 } LocalProtocol;
 
+typedef enum {
+    LISTENER_SOCKS,
+    LISTENER_HTTP,
+    LISTENER_MIXED
+} ListenerProtocol;
+
 typedef struct {
     Destination target;
     LocalProtocol protocol;
@@ -109,8 +149,9 @@ size_t write_socks_address(unsigned char output[SOCKS_ADDRESS_SIZE], const Desti
 bool set_nonblocking(SOCKET socket);
 int wait_socket(SOCKET socket, bool read, ULONGLONG deadline);
 bool send_local(SOCKET socket, const void *data, size_t size, ULONGLONG deadline);
-bool read_local_request(SOCKET socket, bool http, LocalRequest *request);
+bool read_local_request(SOCKET socket, ListenerProtocol protocol, LocalRequest *request);
 bool reply_local(SOCKET socket, LocalProtocol protocol, bool success);
+void block_local(SOCKET socket, LocalProtocol protocol);
 bool next_body_data(RequestBody *body, const unsigned char *data, size_t *size);
 bool body_finished(const RequestBody *body);
 

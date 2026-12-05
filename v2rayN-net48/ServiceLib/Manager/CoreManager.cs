@@ -71,7 +71,8 @@ public class CoreManager
 
         var node = mainContext.Node;
         var fileName = Utils.GetBinConfigPath(Global.CoreConfigFileName);
-        var result = await CoreConfigHandler.GenerateClientConfig(mainContext, fileName);
+        var useCray = mainContext.RunCoreType == ECoreType.Cray;
+        var result = await CoreConfigHandler.GenerateClientConfig(mainContext, useCray ? null : fileName);
         if (result.Success != true)
         {
             await UpdateFunc(true, result.Msg);
@@ -80,6 +81,7 @@ public class CoreManager
 
         await UpdateFunc(false, $"{node.GetSummary()}");
         await UpdateFunc(false, $"{Utils.GetRuntimeInfo()}");
+        await UpdateFunc(false, $"Core: {mainContext.RunCoreType}");
         await UpdateFunc(false, string.Format(ResUI.StartService, DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss")));
         await CoreStop();
         await Task.Delay(100);
@@ -90,14 +92,15 @@ public class CoreManager
             await WindowsUtils.RemoveTunDevice();
         }
 
-        await CoreStart(mainContext);
+        await CoreStart(mainContext, useCray ? (string)result.Data : null);
         await WaitForProxyPort(preContext);
         await CoreStartPreService(preContext);
 
-        AppManager.Instance.RunningCoreType = preContext?.RunCoreType ?? mainContext.RunCoreType;
-
-        if (_processService != null)
+        if (_processService is { HasExited: false })
         {
+            AppManager.Instance.RunningCoreType = _processPreService is { HasExited: false }
+                ? preContext!.RunCoreType
+                : mainContext.RunCoreType;
             await UpdateFunc(true, $"{node.GetSummary()}");
         }
     }
@@ -121,7 +124,7 @@ public class CoreManager
         return await RunProcess(coreInfo, fileName, true, false);
     }
 
-    public async Task<ProcessService?> LoadCoreConfigSpeedtest(ServerTestItem testItem)
+    public async Task<ProcessService?> LoadCoreConfigSpeedtest(ServerTestItem testItem, CancellationToken cancellationToken = default)
     {
         var node = await AppManager.Instance.GetProfileItem(testItem.IndexId);
         if (node is null)
@@ -131,7 +134,27 @@ public class CoreManager
 
         var fileName = string.Format(Global.CoreSpeedtestConfigFileName, Utils.GetGuid(false));
         var configPath = Utils.GetBinConfigPath(fileName);
-        var (context, _) = await CoreConfigContextBuilder.Build(_config, node);
+        var (context, validation) = await CoreConfigContextBuilder.Build(_config, node, isSpeedtest: true);
+        if (context.RunCoreType == ECoreType.Cray)
+        {
+            if (!validation.Success)
+            {
+                await UpdateFunc(false, string.Join(Environment.NewLine, validation.Errors));
+                return null;
+            }
+
+            var port = AppManager.Instance.GetLocalPort(EInboundProtocol.speedtest);
+            testItem.Port = Utils.GetFreePort(port + testItem.QueueNum);
+            var crayConfig = CrayConfig.Generate(context.Node, testItem.Port);
+            if (!crayConfig.Success)
+            {
+                await UpdateFunc(false, crayConfig.Msg);
+                return null;
+            }
+
+            return await StartCray((string)crayConfig.Data, cancellationToken);
+        }
+
         var result = await CoreConfigHandler.GenerateClientSpeedtestConfig(_config, context, testItem, configPath);
         if (result.Success != true)
         {
@@ -145,6 +168,7 @@ public class CoreManager
 
     public async Task CoreStop()
     {
+        AppManager.Instance.RunningCoreType = default;
         try
         {
             if (_linuxSudo)
@@ -175,8 +199,14 @@ public class CoreManager
 
     #region Private
 
-    private async Task CoreStart(CoreConfigContext context)
+    private async Task CoreStart(CoreConfigContext context, string? crayConfig)
     {
+        if (crayConfig is not null)
+        {
+            _processService = await StartCray(crayConfig);
+            return;
+        }
+
         var node = context.Node;
         var coreInfo = CoreInfoManager.Instance.GetCoreInfo(context.RunCoreType);
 
@@ -187,6 +217,38 @@ public class CoreManager
             return;
         }
         _processService = proc;
+    }
+
+    private async Task<ProcessService?> StartCray(string config, CancellationToken cancellationToken = default)
+    {
+        var coreInfo = CoreInfoManager.Instance.GetCoreInfo(ECoreType.Cray);
+        var fileName = CoreInfoManager.Instance.GetCoreExecFile(coreInfo, out var message);
+        if (fileName.IsNullOrEmpty())
+        {
+            await UpdateFunc(true, message);
+            return null;
+        }
+
+        var process = new ProcessService(fileName, coreInfo!.Arguments!, Utils.GetBinConfigPath(),
+            displayLog: true, redirectInput: true, environmentVars: null, updateFunc: _updateFunc);
+        try
+        {
+            await process.StartWithConfigAsync(config, "Cray: ready", ResUI.CrayNotReady, cancellationToken);
+            AddProcessJob(process.Handle);
+            return process;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            process.Dispose();
+            throw;
+        }
+        catch (Exception ex)
+        {
+            process.Dispose();
+            Logging.SaveLog(_tag, ex);
+            await UpdateFunc(true, ex.Message);
+            return null;
+        }
     }
 
     private async Task CoreStartPreService(CoreConfigContext? preContext)
