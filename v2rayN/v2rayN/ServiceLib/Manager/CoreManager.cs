@@ -172,6 +172,8 @@ public class CoreManager
                 _processPreService.Dispose();
                 _processPreService = null;
             }
+
+            StatisticsManager.Instance.Reset();
         }
         catch (Exception ex)
         {

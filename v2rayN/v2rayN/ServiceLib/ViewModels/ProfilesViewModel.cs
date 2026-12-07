@@ -301,25 +301,49 @@ public partial class ProfilesViewModel : MyReactiveObject
         await Task.CompletedTask;
     }
 
+    private readonly Dictionary<string, ServerStatItem> _pendingStatUpdates = new(StringComparer.Ordinal);
+
     public async Task UpdateStatistics(ServerSpeedItem update)
     {
-        if (!_config.GuiItem.EnableStatistics
-            || (update.ProxyUp + update.ProxyDown) <= 0
-            || DateTime.Now.Second % 3 != 0)
+        if (!_config.GuiItem.EnableStatistics)
+        {
+            return;
+        }
+
+        if (update.NodeStats is { Count: > 0 })
+        {
+            foreach (var stat in update.NodeStats)
+            {
+                if (!string.IsNullOrEmpty(stat.IndexId))
+                {
+                    _pendingStatUpdates[stat.IndexId] = stat;
+                }
+            }
+        }
+        else if ((update.ProxyUp + update.ProxyDown) > 0 && !string.IsNullOrEmpty(update.IndexId))
+        {
+            _pendingStatUpdates[update.IndexId] = update;
+        }
+
+        if (_pendingStatUpdates.Count == 0 || DateTime.Now.Second % 3 != 0)
         {
             return;
         }
 
         try
         {
-            var item = ProfileItems.FirstOrDefault(it => it.IndexId == update.IndexId);
-            if (item != null)
+            foreach (var stat in _pendingStatUpdates.Values)
             {
-                item.TodayDown = Utils.HumanFy(update.TodayDown);
-                item.TodayUp = Utils.HumanFy(update.TodayUp);
-                item.TotalDown = Utils.HumanFy(update.TotalDown);
-                item.TotalUp = Utils.HumanFy(update.TotalUp);
+                var item = ProfileItems.FirstOrDefault(it => it.IndexId == stat.IndexId);
+                if (item != null)
+                {
+                    item.TodayDown = Utils.HumanFy(stat.TodayDown);
+                    item.TodayUp = Utils.HumanFy(stat.TodayUp);
+                    item.TotalDown = Utils.HumanFy(stat.TotalDown);
+                    item.TotalUp = Utils.HumanFy(stat.TotalUp);
+                }
             }
+            _pendingStatUpdates.Clear();
         }
         catch
         {
@@ -362,6 +386,7 @@ public partial class ProfilesViewModel : MyReactiveObject
     {
         var lstModel = await GetProfileItemsEx(_config.SubIndexId, _serverFilter);
 
+        _pendingStatUpdates.Clear();
         ProfileItems.ReplaceRange(lstModel ?? []);
         if (lstModel?.Count > 0)
         {

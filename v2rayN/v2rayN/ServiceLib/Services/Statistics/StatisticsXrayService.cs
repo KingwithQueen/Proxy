@@ -1,21 +1,47 @@
 namespace ServiceLib.Services.Statistics;
 
+public enum OutboundStatsKind
+{
+    Ignore,
+    Direct,
+    MainProxy,
+    NodeProxy,
+}
+
 public class StatisticsXrayService
 {
     private const long linkBase = 1024;
-    private ServerSpeedItem _serverSpeedItem = new();
+    private const string DirectBucketKey = "direct";
+    private const string MainProxyBucketKey = "main";
+    private const string NodeBucketPrefix = "node:";
+    private static readonly string ProxyTagPrefix = $"{Global.ProxyTag}-";
+    private static readonly string RoutingProxyTagMarker = $"-{Global.ProxyTag}-";
+
+    private readonly Dictionary<string, (long Up, long Down)> _lastBucketRawBytes = new(StringComparer.Ordinal);
+    private readonly object _statsLock = new();
     private readonly Config _config;
     private CancellationTokenSource? _cts;
     private readonly Func<ServerSpeedItem, Task>? _updateFunc;
     private string Url => $"{Global.HttpProtocol}{Global.Loopback}:{AppManager.Instance.StatePort}/debug/vars";
     private static readonly string _tag = "StatisticsXrayService";
 
-    public StatisticsXrayService(Config config, Func<ServerSpeedItem, Task> updateFunc)
+    public StatisticsXrayService(Config config, Func<ServerSpeedItem, Task> updateFunc, bool autoStart = true)
     {
         _config = config;
         _updateFunc = updateFunc;
 
-        Task.Run(Run);
+        if (autoStart)
+        {
+            Task.Run(Run);
+        }
+    }
+
+    public void Reset()
+    {
+        lock (_statsLock)
+        {
+            _lastBucketRawBytes.Clear();
+        }
     }
 
     public void Close()
@@ -30,6 +56,44 @@ public class StatisticsXrayService
         {
             Logging.SaveLog(_tag, ex);
         }
+    }
+
+    public static OutboundStatsKind ClassifyOutboundTag(string? tag, out string? nodeIndexId)
+    {
+        nodeIndexId = null;
+        if (string.IsNullOrEmpty(tag))
+        {
+            return OutboundStatsKind.Ignore;
+        }
+
+        if (string.Equals(tag, Global.DirectTag, StringComparison.Ordinal))
+        {
+            return OutboundStatsKind.Direct;
+        }
+
+        if (string.Equals(tag, Global.BlockTag, StringComparison.Ordinal)
+            || string.Equals(tag, Global.DnsOutboundTag, StringComparison.Ordinal)
+            || string.Equals(tag, Global.DirectDnsTag, StringComparison.Ordinal)
+            || tag.StartsWith("chain-", StringComparison.Ordinal)
+            || tag.StartsWith("fragment-", StringComparison.Ordinal))
+        {
+            return OutboundStatsKind.Ignore;
+        }
+
+        if (string.Equals(tag, Global.ProxyTag, StringComparison.Ordinal)
+            || tag.StartsWith(ProxyTagPrefix, StringComparison.Ordinal))
+        {
+            return OutboundStatsKind.MainProxy;
+        }
+
+        var markerIndex = tag.IndexOf(RoutingProxyTagMarker, StringComparison.Ordinal);
+        if (markerIndex > 0)
+        {
+            nodeIndexId = tag[..markerIndex];
+            return OutboundStatsKind.NodeProxy;
+        }
+
+        return OutboundStatsKind.Ignore;
     }
 
     private async Task Run()
@@ -66,7 +130,7 @@ public class StatisticsXrayService
         }
     }
 
-    private ServerSpeedItem? ParseOutput(string result)
+    public ServerSpeedItem? ParseOutput(string result)
     {
         try
         {
@@ -76,7 +140,7 @@ public class StatisticsXrayService
                 return null;
             }
 
-            ServerSpeedItem server = new();
+            var currentBuckets = new Dictionary<string, (long Up, long Down)>(StringComparer.Ordinal);
             foreach (var key in source.stats.outbound.Keys.Cast<string>())
             {
                 var value = source.stats.outbound[key];
@@ -84,35 +148,103 @@ public class StatisticsXrayService
                 {
                     continue;
                 }
+
+                var kind = ClassifyOutboundTag(key, out var nodeIndexId);
+                if (kind == OutboundStatsKind.Ignore)
+                {
+                    continue;
+                }
+
                 var state = JsonUtils.Deserialize<V2rayMetricsVarsLink>(value.ToString());
+                if (state == null)
+                {
+                    continue;
+                }
 
-                if (key.StartsWith(Global.ProxyTag))
+                var bucketKey = kind switch
                 {
-                    server.ProxyUp += state.uplink / linkBase;
-                    server.ProxyDown += state.downlink / linkBase;
-                }
-                else if (key == Global.DirectTag)
+                    OutboundStatsKind.Direct => DirectBucketKey,
+                    OutboundStatsKind.MainProxy => MainProxyBucketKey,
+                    OutboundStatsKind.NodeProxy => $"{NodeBucketPrefix}{nodeIndexId}",
+                    _ => null,
+                };
+                if (bucketKey == null)
                 {
-                    server.DirectUp = state.uplink / linkBase;
-                    server.DirectDown = state.downlink / linkBase;
+                    continue;
                 }
+
+                var existing = currentBuckets.GetValueOrDefault(bucketKey);
+                currentBuckets[bucketKey] = (existing.Up + state.uplink, existing.Down + state.downlink);
             }
 
-            if (server.DirectDown < _serverSpeedItem.DirectDown || server.ProxyDown < _serverSpeedItem.ProxyDown)
+            lock (_statsLock)
             {
-                _serverSpeedItem = new();
-                return null;
-            }
+                if (currentBuckets.Count == 0)
+                {
+                    _lastBucketRawBytes.Clear();
+                    return null;
+                }
 
-            ServerSpeedItem curItem = new()
-            {
-                ProxyUp = server.ProxyUp - _serverSpeedItem.ProxyUp,
-                ProxyDown = server.ProxyDown - _serverSpeedItem.ProxyDown,
-                DirectUp = server.DirectUp - _serverSpeedItem.DirectUp,
-                DirectDown = server.DirectDown - _serverSpeedItem.DirectDown,
-            };
-            _serverSpeedItem = server;
-            return curItem;
+                var coreRestarted = _lastBucketRawBytes.Any(kvp =>
+                    !currentBuckets.TryGetValue(kvp.Key, out var cur)
+                    || cur.Up < kvp.Value.Up
+                    || cur.Down < kvp.Value.Down);
+
+                if (coreRestarted)
+                {
+                    _lastBucketRawBytes.Clear();
+                }
+
+                ServerSpeedItem curItem = new()
+                {
+                    NodeTrafficDeltas = [],
+                };
+
+                foreach (var (bucketKey, curRaw) in currentBuckets)
+                {
+                    var prevRaw = _lastBucketRawBytes.GetValueOrDefault(bucketKey);
+                    var deltaUp = (curRaw.Up / linkBase) - (prevRaw.Up / linkBase);
+                    var deltaDown = (curRaw.Down / linkBase) - (prevRaw.Down / linkBase);
+                    _lastBucketRawBytes[bucketKey] = curRaw;
+
+                    if (bucketKey == DirectBucketKey)
+                    {
+                        curItem.DirectUp += deltaUp;
+                        curItem.DirectDown += deltaDown;
+                    }
+                    else if (bucketKey == MainProxyBucketKey)
+                    {
+                        curItem.ProxyUp += deltaUp;
+                        curItem.ProxyDown += deltaDown;
+                        if (deltaUp > 0 || deltaDown > 0)
+                        {
+                            curItem.NodeTrafficDeltas.Add(new NodeTrafficDelta
+                            {
+                                IndexId = string.Empty,
+                                Up = deltaUp,
+                                Down = deltaDown,
+                            });
+                        }
+                    }
+                    else if (bucketKey.StartsWith(NodeBucketPrefix, StringComparison.Ordinal))
+                    {
+                        var nodeIndexId = bucketKey[NodeBucketPrefix.Length..];
+                        curItem.ProxyUp += deltaUp;
+                        curItem.ProxyDown += deltaDown;
+                        if (deltaUp > 0 || deltaDown > 0)
+                        {
+                            curItem.NodeTrafficDeltas.Add(new NodeTrafficDelta
+                            {
+                                IndexId = nodeIndexId,
+                                Up = deltaUp,
+                                Down = deltaDown,
+                            });
+                        }
+                    }
+                }
+
+                return curItem;
+            }
         }
         catch
         {
