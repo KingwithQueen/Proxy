@@ -77,6 +77,9 @@ public partial class MainWindowViewModel : MyReactiveObject
     public partial bool ShowClashUI { get; set; }
 
     [Reactive]
+    public partial bool ShowConnectionsUI { get; set; }
+
+    [Reactive]
     public partial int TabMainSelectedIndex { get; set; }
 
     [Reactive] public partial bool BlIsWindows { get; set; }
@@ -717,6 +720,7 @@ public partial class MainWindowViewModel : MyReactiveObject
             });
 
             var showClashUI = AppManager.Instance.IsRunningCore(ECoreType.sing_box);
+            var showConnectionsUI = showClashUI || AppManager.Instance.IsRunningCore(ECoreType.Jray);
             if (showClashUI)
             {
                 //await Observable.Start(async () =>
@@ -731,7 +735,7 @@ public partial class MainWindowViewModel : MyReactiveObject
                     .ToTask();
             }
 
-            ReloadResult(showClashUI);
+            ReloadResult(showClashUI, showConnectionsUI);
         }
         finally
         {
@@ -746,14 +750,27 @@ public partial class MainWindowViewModel : MyReactiveObject
         }
     }
 
-    private void ReloadResult(bool showClashUI)
+    private void ReloadResult(bool showClashUI, bool showConnectionsUI)
     {
         RxSchedulers.MainThreadScheduler.Schedule(() =>
         {
             ShowClashUI = showClashUI;
-            if (!showClashUI || TabMainSelectedIndex < 0)
+            ShowConnectionsUI = showConnectionsUI;
+            if (!showConnectionsUI)
+            {
+                ClashConnectionsViewModel.ConnectionItems.Clear();
+            }
+            if (!showConnectionsUI || TabMainSelectedIndex < 0)
             {
                 TabMainSelectedIndex = 0;
+            }
+            else if (!showClashUI)
+            {
+                var hiddenProxiesIndex = MainGirdOrientation == EGirdOrientation.Tab ? 2 : 1;
+                if (TabMainSelectedIndex == hiddenProxiesIndex)
+                {
+                    TabMainSelectedIndex = 0;
+                }
             }
         });
     }

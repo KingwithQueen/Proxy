@@ -20,5 +20,12 @@ public partial class CoreConfigV2rayService
             policyObj.system = policySystemSetting;
             _coreConfig.policy = policyObj;
         }
+        else if (context.RunCoreType == ECoreType.Jray)
+        {
+            _coreConfig.metrics = new Metrics4Ray
+            {
+                listen = $"{Global.Loopback}:{AppManager.Instance.StatePort}",
+            };
+        }
     }
 }

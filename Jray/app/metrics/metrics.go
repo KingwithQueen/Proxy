@@ -10,6 +10,7 @@ import (
 	"net/http/pprof"
 	"strings"
 
+	"github.com/xtls/xray-core/app/dispatcher"
 	"github.com/xtls/xray-core/app/observatory"
 	"github.com/xtls/xray-core/app/outbound"
 	feature_stats "github.com/xtls/xray-core/app/stats"
@@ -18,16 +19,34 @@ import (
 	"github.com/xtls/xray-core/common/signal/done"
 )
 
+type ConnectionManager interface {
+	ListConnections() []dispatcher.ConnectionSnapshot
+	CloseConnection(id string) bool
+	CloseAllConnections()
+}
+
+type connectionsResponse struct {
+	DownloadTotal uint64                          `json:"downloadTotal"`
+	UploadTotal   uint64                          `json:"uploadTotal"`
+	Connections   []dispatcher.ConnectionSnapshot `json:"connections"`
+}
+
 type MetricsHandler struct {
 	ctx          context.Context
 	ohm          outbound.Manager
 	statsManager *feature_stats.Instance
 	observer     observatory.Observatory
+	connManager  ConnectionManager
 	tag          string
 	listen       string
 	tcpListener  xnet.Listener
 	listener     *OutboundListener
 	server       *http.Server
+}
+
+// SetConnectionManager attaches an active connection tracker for /connections endpoints.
+func (p *MetricsHandler) SetConnectionManager(cm ConnectionManager) {
+	p.connManager = cm
 }
 
 // NewMetricsHandler creates a new MetricsHandler based on the given config.
@@ -135,12 +154,105 @@ func isClosedListenerError(err error) bool {
 func (p *MetricsHandler) httpHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/debug/vars", p.handleDebugVars)
+	mux.HandleFunc("/connections", p.handleConnections)
+	mux.HandleFunc("/connections/", p.handleConnectionByID)
 	mux.HandleFunc("/debug/pprof/", pprof.Index)
 	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
 	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 	return mux
+}
+
+func writeCORSHeaders(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, DELETE, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+}
+
+func (p *MetricsHandler) handleConnections(w http.ResponseWriter, r *http.Request) {
+	writeCORSHeaders(w)
+	switch r.Method {
+	case http.MethodOptions:
+		w.WriteHeader(http.StatusNoContent)
+	case http.MethodGet:
+		p.writeConnectionsSnapshot(w)
+	case http.MethodDelete:
+		if p.connManager != nil {
+			p.connManager.CloseAllConnections()
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (p *MetricsHandler) handleConnectionByID(w http.ResponseWriter, r *http.Request) {
+	writeCORSHeaders(w)
+	id := strings.TrimPrefix(r.URL.Path, "/connections/")
+	id = strings.Trim(id, "/")
+	switch r.Method {
+	case http.MethodOptions:
+		w.WriteHeader(http.StatusNoContent)
+	case http.MethodGet:
+		if id == "" {
+			p.writeConnectionsSnapshot(w)
+			return
+		}
+		http.NotFound(w, r)
+	case http.MethodDelete:
+		if p.connManager != nil {
+			if id == "" {
+				p.connManager.CloseAllConnections()
+			} else {
+				p.connManager.CloseConnection(id)
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (p *MetricsHandler) writeConnectionsSnapshot(w http.ResponseWriter) {
+	conns := []dispatcher.ConnectionSnapshot{}
+	if p.connManager != nil {
+		if list := p.connManager.ListConnections(); list != nil {
+			conns = list
+		}
+	}
+	var upTotal, downTotal uint64
+	if p.statsManager != nil {
+		p.statsManager.VisitCounters(func(name string, counter feature_stats.Counter) bool {
+			parts := strings.Split(name, ">>>")
+			if len(parts) < 4 || parts[0] != "outbound" {
+				return true
+			}
+			val := counter.Value()
+			if val <= 0 {
+				return true
+			}
+			switch parts[3] {
+			case "uplink":
+				upTotal += uint64(val)
+			case "downlink":
+				downTotal += uint64(val)
+			}
+			return true
+		})
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	payload, err := json.Marshal(connectionsResponse{
+		DownloadTotal: downTotal,
+		UploadTotal:   upTotal,
+		Connections:   conns,
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	_, _ = w.Write(payload)
 }
 
 func (p *MetricsHandler) handleDebugVars(w http.ResponseWriter, r *http.Request) {

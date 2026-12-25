@@ -10,6 +10,11 @@ public sealed class ClashApiManager
 
     private static string ApiUrl => $"{Global.HttpProtocol}{Global.Loopback}:{AppManager.Instance.StatePort2}";
 
+    public static string GetConnectionsApiBaseUrl() =>
+        AppManager.Instance.IsRunningCore(ECoreType.Jray)
+            ? $"{Global.HttpProtocol}{Global.Loopback}:{AppManager.Instance.StatePort}"
+            : ApiUrl;
+
     public async Task<ClashItem?> GetProxies()
     {
         using var httpClient = HttpClientHelper.Instance.GetHttpClient(false);
@@ -214,7 +219,7 @@ public sealed class ClashApiManager
     {
         try
         {
-            var url = $"{ApiUrl}/connections";
+            var url = $"{GetConnectionsApiBaseUrl()}/connections";
             using var httpClient = HttpClientHelper.Instance.GetHttpClient(false);
             var result = await httpClient.GetStringAsync(url);
             var clashConnections = JsonUtils.Deserialize<ClashConnections>(result);
@@ -233,7 +238,10 @@ public sealed class ClashApiManager
     {
         try
         {
-            var url = $"{ApiUrl}/connections/{id}";
+            var baseUrl = GetConnectionsApiBaseUrl();
+            var url = string.IsNullOrEmpty(id)
+                ? $"{baseUrl}/connections"
+                : $"{baseUrl}/connections/{id}";
             using var httpClient = HttpClientHelper.Instance.GetHttpClient(false);
             await httpClient.DeleteAsync(url);
         }

@@ -288,6 +288,9 @@ func initInstanceWithConfig(s *Instance, apps appConfig, config *Config) error {
 	}
 	if apps.metrics != nil {
 		handler := metrics.NewMetricsHandler(ctx, apps.metrics, s.Outbound, s.Stats, s.Observatory)
+		if dispatch != nil {
+			handler.SetConnectionManager(dispatch)
+		}
 		s.AddComponents(handler)
 	}
 	s.AddComponents(observers...)

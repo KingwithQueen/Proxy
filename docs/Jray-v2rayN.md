@@ -15,6 +15,10 @@
   - 其他协议（`VMess`、`VLESS`、`Shadowsocks`、`Trojan`、`Hysteria2`、`WireGuard`、`Anytls`、`SOCKS`、`HTTP`、`Custom`、`Outbound`、`MASQUE`、`PolicyGroup`、`ProxyChain`）→ **`Jray`**
 - `ConfigTextHandler.LoadConfig()`（`EnsureDefaultCoreTypes`）、`AppManager.GetCoreType()`、`CoreManager.LoadCoreConfigSpeedtest()`、`OptionSettingViewModel`、`AddGroupServerViewModel`、`V2rayFmt` 均默认指向 `Jray`，确保首次运行开箱即用。
 
+### Jray 连接监控面板
+- `Jray` 在 `app/dispatcher` 中追踪所有活跃入站连接，并通过现有 `metrics` 本地 HTTP 服务（`127.0.0.1:{StatePort}`）暴露兼容 Clash API 的 `GET /connections`、`DELETE /connections/{id}` 与 `DELETE /connections` 接口，惰性解析本地进程路径且不侵入转发数据热路径（不影响 Splice / Vision）。
+- `v2rayN`（Windows WPF 与 Linux Avalonia）在运行 `Jray` 时自动显示「连接」标签页（保留「信息」与「连接」，隐藏仅适用于 `sing-box`/`mihomo` 的「代理」页），支持实时查看目标域名/IP、嗅探域名、匹配路由规则与出站链、协议类型、进程路径与时长，以及按 Host 不区分大小写筛选与手动断开连接；同时在统计关闭时也会为 `Jray` 自动配置 `metrics.listen`。
+
 ### 核心与客户端更新源
 - **自有 Cloudflare R2 源**（`CoreInfo.UseReleaseApiOnly = true`）：
   - **`v2rayN`**：`https://v2rayn-release.jsnowly.com/{Windows|Linux|macOS}/releases.json`

@@ -2,6 +2,7 @@ package dispatcher
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -96,11 +97,12 @@ func (r *cachedReader) Interrupt() {
 
 // DefaultDispatcher is a default implementation of Dispatcher.
 type DefaultDispatcher struct {
-	ohm    outbound.Manager
-	router *router.Router
-	policy *policy.Instance
-	stats  *stats.Instance
-	fdns   dns.FakeDNSEngine
+	ohm     outbound.Manager
+	router  *router.Router
+	policy  *policy.Instance
+	stats   *stats.Instance
+	fdns    dns.FakeDNSEngine
+	tracker *ConnectionTracker
 }
 
 // Init initializes DefaultDispatcher.
@@ -110,6 +112,31 @@ func (d *DefaultDispatcher) Init(om outbound.Manager, router *router.Router, pm 
 	d.policy = pm
 	d.stats = sm
 	d.fdns = fakeDNS
+	d.tracker = newConnectionTracker()
+}
+
+// ListConnections returns a snapshot of all currently active connections.
+func (d *DefaultDispatcher) ListConnections() []ConnectionSnapshot {
+	if d == nil || d.tracker == nil {
+		return []ConnectionSnapshot{}
+	}
+	return d.tracker.list()
+}
+
+// CloseConnection interrupts and closes a single active connection by ID.
+func (d *DefaultDispatcher) CloseConnection(id string) bool {
+	if d == nil || d.tracker == nil {
+		return false
+	}
+	return d.tracker.closeByID(id)
+}
+
+// CloseAllConnections interrupts and closes all currently active connections.
+func (d *DefaultDispatcher) CloseAllConnections() {
+	if d == nil || d.tracker == nil {
+		return
+	}
+	d.tracker.closeAll()
 }
 
 // Start implements common.Runnable.
@@ -271,7 +298,7 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
 	sniffingRequest := content.SniffingRequest
 	inbound, outbound := d.getLink(ctx)
 	if !sniffingRequest.Enabled {
-		go d.routedDispatch(ctx, outbound, destination)
+		go d.routedDispatch(ctx, outbound, destination, "")
 	} else {
 		go func() {
 			cReader := &cachedReader{
@@ -279,8 +306,10 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
 			}
 			outbound.Reader = cReader
 			result, err := d.sniff(ctx, cReader, sniffingRequest.MetadataOnly, destination.Network)
+			var sniffedDomain string
 			if err == nil {
 				content.Protocol = result.Protocol()
+				sniffedDomain = result.Domain()
 			}
 			if err == nil && d.shouldOverride(ctx, result, sniffingRequest, destination) {
 				domain := result.Domain()
@@ -300,7 +329,7 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
 					ob.Target = destination
 				}
 			}
-			d.routedDispatch(ctx, outbound, destination)
+			d.routedDispatch(ctx, outbound, destination, sniffedDomain)
 		}()
 	}
 	return inbound, nil
@@ -327,15 +356,17 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
 	outbound = WrapLink(ctx, d.policy, d.stats, outbound)
 	sniffingRequest := content.SniffingRequest
 	if !sniffingRequest.Enabled {
-		d.routedDispatch(ctx, outbound, destination)
+		d.routedDispatch(ctx, outbound, destination, "")
 	} else {
 		cReader := &cachedReader{
 			reader: outbound.Reader.(buf.TimeoutReader),
 		}
 		outbound.Reader = cReader
 		result, err := d.sniff(ctx, cReader, sniffingRequest.MetadataOnly, destination.Network)
+		var sniffedDomain string
 		if err == nil {
 			content.Protocol = result.Protocol()
+			sniffedDomain = result.Domain()
 		}
 		if err == nil && d.shouldOverride(ctx, result, sniffingRequest, destination) {
 			domain := result.Domain()
@@ -355,7 +386,7 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
 				ob.Target = destination
 			}
 		}
-		d.routedDispatch(ctx, outbound, destination)
+		d.routedDispatch(ctx, outbound, destination, sniffedDomain)
 	}
 
 	return nil
@@ -417,11 +448,12 @@ func (d *DefaultDispatcher) sniff(ctx context.Context, cReader *cachedReader, me
 	return contentResult, contentErr
 }
 
-func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link, destination net.Destination) {
+func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link, destination net.Destination, sniffedDomain string) {
 	outbounds := session.OutboundsFromContext(ctx)
 	ob := outbounds[len(outbounds)-1]
 
 	var handler outbound.Handler
+	var matchedRule string
 
 	routingLink := routing_session.AsRoutingContext(ctx)
 	inTag := routingLink.GetInboundTag()
@@ -430,6 +462,7 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link, 
 		ctx = session.SetForcedOutboundTagToContext(ctx, "")
 		if h := d.ohm.GetHandler(forcedOutboundTag); h != nil {
 			isPickRoute = 1
+			matchedRule = "forced"
 			errors.LogInfo(ctx, "taking platform initialized detour [", forcedOutboundTag, "] for [", destination, "]")
 			handler = h
 		} else {
@@ -443,6 +476,12 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link, 
 			outTag := route.GetOutboundTag()
 			if h := d.ohm.GetHandler(outTag); h != nil {
 				isPickRoute = 2
+				matchedRule = route.GetRuleTag()
+				if matchedRule == "" {
+					if summaryProvider, ok := route.(interface{ GetRuleSummary() string }); ok {
+						matchedRule = summaryProvider.GetRuleSummary()
+					}
+				}
 				if route.GetRuleTag() == "" {
 					errors.LogInfo(ctx, "taking detour [", outTag, "] for [", destination, "]")
 				} else {
@@ -474,6 +513,10 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link, 
 		return
 	}
 
+	if matchedRule == "" {
+		matchedRule = "default"
+	}
+
 	ob.Tag = handler.Tag()
 	if accessMessage := log.AccessMessageFromContext(ctx); accessMessage != nil {
 		if tag := handler.Tag(); tag != "" {
@@ -490,5 +533,139 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link, 
 		log.Record(accessMessage)
 	}
 
+	if d.tracker != nil && shouldTrackConnection(ctx, handler.Tag()) {
+		connCtx, cancel := context.WithCancel(ctx)
+		entry := d.buildTrackedConnection(ctx, ob, destination, sniffedDomain, matchedRule, handler.Tag(), func() {
+			cancel()
+			common.Interrupt(link.Reader)
+			common.Interrupt(link.Writer)
+		})
+		connID := d.tracker.add(entry)
+		defer func() {
+			d.tracker.remove(connID)
+			cancel()
+		}()
+		handler.Dispatch(connCtx, link)
+		return
+	}
+
 	handler.Dispatch(ctx, link)
+}
+
+func shouldTrackConnection(ctx context.Context, outTag string) bool {
+	if session.InboundFromContext(ctx) == nil {
+		return false
+	}
+	if outTag == "api" || outTag == "Metrics" {
+		return false
+	}
+	return true
+}
+
+func (d *DefaultDispatcher) buildTrackedConnection(
+	ctx context.Context,
+	ob *session.Outbound,
+	destination net.Destination,
+	sniffedDomain string,
+	matchedRule string,
+	outTag string,
+	closeFn func(),
+) *trackedConnection {
+	in := session.InboundFromContext(ctx)
+
+	network := strings.ToLower(destination.Network.String())
+	if network == "unknown" || network == "" {
+		network = strings.ToLower(ob.OriginalTarget.Network.String())
+	}
+
+	var connType string
+	var srcIP string
+	var srcPort uint16
+	if in != nil {
+		switch {
+		case in.Name != "" && in.Tag != "" && in.Name != in.Tag:
+			connType = in.Name + "/" + in.Tag
+		case in.Name != "":
+			connType = in.Name
+		default:
+			connType = in.Tag
+		}
+		if in.Source.IsValid() {
+			if in.Source.Address != nil {
+				srcIP = in.Source.Address.String()
+			}
+			srcPort = uint16(in.Source.Port)
+		}
+	}
+
+	var host, dstIP string
+	var dstPort uint16
+	orig := ob.OriginalTarget
+	if orig.IsValid() && orig.Address != nil {
+		dstPort = uint16(orig.Port)
+		if orig.Address.Family().IsDomain() {
+			host = orig.Address.Domain()
+		} else if orig.Address.Family().IsIP() {
+			dstIP = orig.Address.IP().String()
+		}
+	}
+	if dstPort == 0 && destination.IsValid() {
+		dstPort = uint16(destination.Port)
+	}
+
+	isFakeIP := false
+	if orig.IsValid() && orig.Address != nil {
+		if fkr0, ok := d.fdns.(dns.FakeDNSEngineRev0); ok && fkr0.IsIPInIPPool(orig.Address) {
+			isFakeIP = true
+		}
+	}
+
+	if sniffedDomain == "" {
+		if ob.RouteTarget.IsValid() && ob.RouteTarget.Address != nil && ob.RouteTarget.Address.Family().IsDomain() {
+			sniffedDomain = ob.RouteTarget.Address.Domain()
+		} else if destination.IsValid() && destination.Address != nil && destination.Address.Family().IsDomain() {
+			dom := destination.Address.Domain()
+			if !strings.EqualFold(dom, host) {
+				sniffedDomain = dom
+			}
+		}
+	}
+	if host == "" && isFakeIP && sniffedDomain != "" {
+		host = sniffedDomain
+	} else if host == "" && dstIP == "" && destination.IsValid() && destination.Address != nil {
+		if destination.Address.Family().IsDomain() {
+			host = destination.Address.Domain()
+		} else if destination.Address.Family().IsIP() {
+			dstIP = destination.Address.IP().String()
+		}
+	}
+
+	chains := []string{}
+	if outTag != "" {
+		chains = append(chains, outTag)
+	}
+
+	meta := ConnectionMetadata{
+		Network:         network,
+		Type:            connType,
+		SourceIP:        srcIP,
+		DestinationIP:   dstIP,
+		SourcePort:      strconv.Itoa(int(srcPort)),
+		DestinationPort: strconv.Itoa(int(dstPort)),
+		Host:            host,
+		SniffHost:       sniffedDomain,
+	}
+
+	return &trackedConnection{
+		start:    time.Now(),
+		metadata: meta,
+		chains:   chains,
+		rule:     matchedRule,
+		network:  network,
+		srcIP:    srcIP,
+		srcPort:  srcPort,
+		dstIP:    dstIP,
+		dstPort:  dstPort,
+		closeFn:  closeFn,
+	}
 }

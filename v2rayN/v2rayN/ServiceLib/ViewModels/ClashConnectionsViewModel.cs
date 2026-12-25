@@ -79,7 +79,7 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
                 hostSb.Append($" ({item.metadata.sniffHost})");
             }
             var host = hostSb.ToString();
-            if (HostFilter.IsNotEmpty() && !host.Contains(HostFilter))
+            if (HostFilter.IsNotEmpty() && !host.Contains(HostFilter, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -129,7 +129,8 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
             {
                 numOfExecuted++;
                 if (!(AutoRefresh && AppManager.Instance.ShowInTaskbar &&
-                      AppManager.Instance.IsRunningCore(ECoreType.sing_box)))
+                      (AppManager.Instance.IsRunningCore(ECoreType.sing_box) ||
+                       AppManager.Instance.IsRunningCore(ECoreType.Jray))))
                 {
                     continue;
                 }
