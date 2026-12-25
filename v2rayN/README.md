@@ -1,7 +1,7 @@
 # v2rayN (Jray 改造版)
 
 > [!NOTE]
-> 本目录为基于上游 [`2dust/v2rayN`](https://github.com/2dust/v2rayN)（`7.25.6`）的定制分支：
+> 本目录为基于上游 [`2dust/v2rayN`](https://github.com/2dust/v2rayN)（`8.0.6`）的定制分支：
 > - 集成 [`Jray`](../Jray/) 核心（原生支持 AnyTLS），并将其设为除 `TUIC`、`Naive` 外所有协议的**默认核心**（开箱即用）；
 > - `v2rayN` 客户端与 `Jray` 核心通过自有 Cloudflare R2 源检查和更新（`https://v2rayn-release.jsnowly.com`、`https://jray-release.jsnowly.com`），`Xray`、`mihomo`、`sing_box` 与 `GeoFiles` 保持官方 GitHub 源；
 > - 架构、构建、R2 更新规范与测试说明详见 [`docs/Jray-v2rayN.md`](../docs/Jray-v2rayN.md)。

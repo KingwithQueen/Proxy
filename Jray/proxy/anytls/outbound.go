@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xtls/xray-core/app/policy"
+	proxyman "github.com/xtls/xray-core/app/proxyman/outbound"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/errors"
@@ -17,10 +19,7 @@ import (
 	sessionctx "github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/common/signal"
 	"github.com/xtls/xray-core/common/task"
-	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/transport"
-	"github.com/xtls/xray-core/transport/internet"
+	xruntime "github.com/xtls/xray-core/core/runtime"
 	"github.com/xtls/xray-core/transport/internet/stat"
 )
 
@@ -32,8 +31,9 @@ const (
 
 // Client is the outbound handler for the AnyTLS protocol.
 type Client struct {
+	parent        *proxyman.Handler
 	server        *protocol.ServerSpec
-	policyManager policy.Manager
+	policyManager *policy.Instance
 	userLevel     uint32
 	authHash      [passwordLen]byte
 
@@ -80,10 +80,11 @@ func NewClient(ctx context.Context, config *ClientConfig) (*Client, error) {
 		idleTimeout = defaultIdleSessionTimeout
 	}
 
-	v := core.MustFromContext(ctx)
+	v := xruntime.MustFromContext(ctx)
 	c := &Client{
+		parent:                   proxyman.FromContext(ctx),
 		server:                   server,
-		policyManager:            v.GetFeature(policy.ManagerType()).(policy.Manager),
+		policyManager:            v.Policy,
 		userLevel:                server.User.Level,
 		authHash:                 sha256.Sum256([]byte(acc.Password)),
 		idleSessionCheckInterval: checkInterval,
@@ -92,7 +93,7 @@ func NewClient(ctx context.Context, config *ClientConfig) (*Client, error) {
 		sessions:                 make(map[uint64]*session),
 	}
 	c.padding.Store(defaultPaddingScheme)
-	c.ctx, c.cancel = context.WithCancel(context.Background())
+	c.ctx, c.cancel = context.WithCancel(ctx)
 	return c, nil
 }
 
@@ -128,7 +129,7 @@ func netErrClosed() error {
 }
 
 // Process implements proxy.Outbound.Process.
-func (c *Client) Process(ctx context.Context, link *transport.Link, dialer internet.Dialer) error {
+func (c *Client) Process(ctx context.Context, link *buf.Link) error {
 	outbounds := sessionctx.OutboundsFromContext(ctx)
 	if len(outbounds) == 0 {
 		return errors.New("anytls: target not specified")
@@ -147,7 +148,7 @@ func (c *Client) Process(ctx context.Context, link *transport.Link, dialer inter
 		actualDest = xnet.TCPDestination(xnet.DomainAddress(uotMagicAddress), 0)
 	}
 
-	_, st, err := c.openStream(ctx, dialer, sessionPolicy.Timeouts.Handshake, actualDest)
+	_, st, err := c.openStream(ctx, sessionPolicy.Timeouts.Handshake, actualDest)
 	if err != nil {
 		return errors.New("anytls: failed to open stream").Base(err)
 	}
@@ -215,7 +216,7 @@ func (c *Client) Process(ctx context.Context, link *transport.Link, dialer inter
 	return nil
 }
 
-func (c *Client) openStream(ctx context.Context, dialer internet.Dialer, handshakeTimeout time.Duration, dest xnet.Destination) (*session, *stream, error) {
+func (c *Client) openStream(ctx context.Context, handshakeTimeout time.Duration, dest xnet.Destination) (*session, *stream, error) {
 	makeHook := func(s *session) func() {
 		return func() {
 			if s.isClosed() || s.activeStreams.Load() != 0 {
@@ -241,7 +242,7 @@ func (c *Client) openStream(ctx context.Context, dialer internet.Dialer, handsha
 		idle.close(err)
 	}
 
-	sess, err := c.createSession(ctx, dialer, handshakeTimeout)
+	sess, err := c.createSession(ctx, handshakeTimeout)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -253,7 +254,7 @@ func (c *Client) openStream(ctx context.Context, dialer internet.Dialer, handsha
 	return sess, st, nil
 }
 
-func (c *Client) createSession(ctx context.Context, dialer internet.Dialer, handshakeTimeout time.Duration) (*session, error) {
+func (c *Client) createSession(ctx context.Context, handshakeTimeout time.Duration) (*session, error) {
 	c.mu.Lock()
 	closed := c.closed
 	c.mu.Unlock()
@@ -265,29 +266,34 @@ func (c *Client) createSession(ctx context.Context, dialer internet.Dialer, hand
 		handshakeTimeout = 60 * time.Second
 	}
 
-	// Decouple pooled connection lifecycle from individual request cancellation.
-	dialCtx, dialCancel := context.WithTimeout(context.WithoutCancel(ctx), handshakeTimeout)
-	defer dialCancel()
-	stopClientWatch := context.AfterFunc(c.ctx, dialCancel)
-	defer stopClientWatch()
+	// Tie pooled carrier connection lifetime to the session and client, not the initiating request.
+	sessCtx, sessCancel := context.WithCancel(context.WithoutCancel(ctx))
+	stopClientWatch := context.AfterFunc(c.ctx, sessCancel)
+	cleanupSessCtx := func() {
+		stopClientWatch()
+		sessCancel()
+	}
 
-	// Also abort dial if the initiating caller cancels before dial completes.
-	stopReqWatch := context.AfterFunc(ctx, dialCancel)
+	// Abort dial if handshake times out or the initiating request cancels before dial completes.
+	dialTimer := time.AfterFunc(handshakeTimeout, sessCancel)
+	stopReqWatch := context.AfterFunc(ctx, sessCancel)
 
 	var conn stat.Connection
 	err := retry.ExponentialBackoff(5, 100).On(func() error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		rawConn, derr := dialer.Dial(dialCtx, c.server.Destination)
+		rawConn, derr := c.parent.Transport.Dial(sessCtx, c.server.Destination)
 		if derr != nil {
 			return derr
 		}
-		conn = rawConn
+		conn = c.parent.WrapStatConn(rawConn)
 		return nil
 	})
+	dialTimer.Stop()
 	stopReqWatch()
 	if err != nil {
+		cleanupSessCtx()
 		return nil, err
 	}
 
@@ -303,12 +309,14 @@ func (c *Client) createSession(ctx context.Context, dialer internet.Dialer, hand
 	authBuf.Release()
 	if err != nil {
 		_ = conn.Close()
+		cleanupSessCtx()
 		return nil, errors.New("anytls: write auth failed").Base(err)
 	}
 	_ = conn.SetWriteDeadline(time.Time{})
 
 	seq := c.sessionSeq.Add(1)
 	sess := newClientSession(c, conn, seq)
+	sess.cancel = cleanupSessCtx
 	sess.dieHook = func() {
 		c.removeSession(sess)
 	}

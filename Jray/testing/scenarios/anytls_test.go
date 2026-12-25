@@ -77,6 +77,10 @@ func TestAnyTLSEndToEndTCPAndReuse(t *testing.T) {
 					return
 				}
 				_, _ = conn.Write(xor(buf))
+				if tc, ok := conn.(*stdnet.TCPConn); ok {
+					_ = tc.CloseWrite()
+				}
+				_, _ = io.Copy(io.Discard, conn)
 			}(c)
 		}
 	}()

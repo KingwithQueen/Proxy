@@ -23,7 +23,7 @@ public class UpdateServiceR2Tests
                 new CoreTypeItem { ConfigType = EConfigType.Anytls, CoreType = ECoreType.Xray },
             ],
         };
-        ConfigHandler.EnsureDefaultCoreTypes(config);
+        ConfigTextHandler.EnsureDefaultCoreTypes(config);
         await config.CoreTypeItem.First(t => t.ConfigType == EConfigType.VMess).CoreType.Should().BeEqualTo(ECoreType.Jray);
         await config.CoreTypeItem.First(t => t.ConfigType == EConfigType.VLESS).CoreType.Should().BeEqualTo(ECoreType.Jray);
         await config.CoreTypeItem.First(t => t.ConfigType == EConfigType.Anytls).CoreType.Should().BeEqualTo(ECoreType.Jray);
@@ -76,19 +76,19 @@ public class UpdateServiceR2Tests
     {
         var releases = new List<GitHubRelease>
         {
-            new() { TagName = "7.25.5", Prerelease = false, Draft = false },
-            new() { TagName = "7.26.0-beta.1", Prerelease = true, Draft = false },
-            new() { TagName = "7.25.6", Prerelease = false, Draft = false },
-            new() { TagName = "7.27.0", Prerelease = false, Draft = true },
+            new() { TagName = "8.0.5", Prerelease = false, Draft = false },
+            new() { TagName = "8.1.0-beta.1", Prerelease = true, Draft = false },
+            new() { TagName = "8.0.6", Prerelease = false, Draft = false },
+            new() { TagName = "8.2.0", Prerelease = false, Draft = true },
         };
 
         var stable = UpdateService.SelectRelease(releases, preRelease: false, lockedMaxVersion: null, pickHighestVersion: true);
         await stable.Should().NotBeNull();
-        await stable!.TagName.Should().BeEqualTo("7.25.6");
+        await stable!.TagName.Should().BeEqualTo("8.0.6");
 
         var pre = UpdateService.SelectRelease(releases, preRelease: true, lockedMaxVersion: null, pickHighestVersion: true);
         await pre.Should().NotBeNull();
-        await pre!.TagName.Should().BeEqualTo("7.26.0-beta.1");
+        await pre!.TagName.Should().BeEqualTo("8.1.0-beta.1");
     }
 
     [Test]
@@ -101,17 +101,17 @@ public class UpdateServiceR2Tests
         };
         var release = new GitHubRelease
         {
-            TagName = "26.11.9",
+            TagName = "26.12.22",
             Assets =
             [
                 new GitHubReleaseAsset
                 {
                     Name = "Jray-windows-64.zip",
-                    BrowserDownloadUrl = "https://jray-release.jsnowly.com/Windows/26.11.9/custom-name.zip",
+                    BrowserDownloadUrl = "https://jray-release.jsnowly.com/Windows/26.12.22/custom-name.zip",
                 },
             ],
         };
-        var result = new UpdateResult(true, new SemanticVersion("26.11.9")) { Release = release };
+        var result = new UpdateResult(true, SemanticVersion.ParseOrZero("26.12.22")) { Release = release };
 
         var resolved = UpdateService.ResolveDownloadUrl(
             ECoreType.Jray,
@@ -120,6 +120,6 @@ public class UpdateServiceR2Tests
             "https://jray-release.jsnowly.com/Windows/{0}/Jray-windows-64.zip",
             result.Version!);
 
-        await resolved.Should().BeEqualTo("https://jray-release.jsnowly.com/Windows/26.11.9/custom-name.zip");
+        await resolved.Should().BeEqualTo("https://jray-release.jsnowly.com/Windows/26.12.22/custom-name.zip");
     }
 }

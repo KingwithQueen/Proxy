@@ -1,6 +1,5 @@
 namespace ServiceLib.Models.CoreConfigs;
 
-[Serializable]
 public class CoreInfo
 {
     public ECoreType CoreType { get; set; }
@@ -9,6 +8,7 @@ public class CoreInfo
     public string? Url { get; set; }
     public string? ReleaseApiUrl { get; set; }
     public bool UseReleaseApiOnly { get; set; }
+    public string? GitInfoRefsUrl { get; set; }
     public string? DownloadUrlWin64 { get; set; }
     public string? DownloadUrlWinArm64 { get; set; }
     public string? DownloadUrlLinux64 { get; set; }
@@ -21,5 +21,14 @@ public class CoreInfo
     public string? Match { get; set; }
     public string? VersionArg { get; set; }
     public bool AbsolutePath { get; set; }
-    public IDictionary<string, string?> Environment { get; set; } = new Dictionary<string, string?>();
+    public IReadOnlyDictionary<string, string?> Environment { get; set; } = new Dictionary<string, string?>();
+
+    public string? GetLinuxDownloadUrl(Architecture architecture) => architecture switch
+    {
+        Architecture.Arm64 => DownloadUrlLinuxArm64,
+        Architecture.RiscV64 => DownloadUrlLinuxRiscV64,
+        Architecture.LoongArch64 => DownloadUrlLinuxLoong64,
+        Architecture.X64 => DownloadUrlLinux64,
+        _ => null,
+    };
 }

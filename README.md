@@ -4,8 +4,8 @@
 
 | 目录 | 适用平台 | 说明 |
 | --- | --- | --- |
-| [`v2rayN/`](v2rayN/) | Windows 10/11+ / Linux | 基于 `2dust/v2rayN`（`7.25.6`）改造版，集成 `Jray` 并设为默认核心，客户端与 `Jray` 更新源指向 Cloudflare R2（其余核心保持官方源） |
-| [`Jray/`](Jray/) | Windows / Linux | 基于 `XTLS/Xray-core`（`v26.11.9`）改造版，原生实现 **AnyTLS**（v1/v2）入站与出站支持，无第三方 GPL 依赖 |
+| [`v2rayN/`](v2rayN/) | Windows 10/11+ / Linux | 基于 `2dust/v2rayN`（`8.0.6`）改造版，集成 `Jray` 并设为默认核心，客户端与 `Jray` 更新源指向 Cloudflare R2（其余核心保持官方源） |
+| [`Jray/`](Jray/) | Windows / Linux | 基于 `XTLS/Xray-core`（`v26.12.22`）改造版，原生实现 **AnyTLS**（v1/v2）入站与出站支持，无第三方 GPL 依赖 |
 | [`v2rayN-win7/`](v2rayN-win7/) | Windows 7 SP1 | 基于 v2rayN 5.39 改造的桌面客户端（Windows Forms / .NET Framework 4.8），集成 `Cray` 内核与批量真连接测速 |
 | [`Cray/`](Cray/) | Windows 7 SP1 | Win7 默认随包内核，基于 C11 与 Mbed TLS 3.6，支持 Trojan、VMess AEAD、标准 VLESS 和 AnyTLS 的 TCP 出站 |
 | [`xray/`](xray/) | Windows 7 SP1 | 基于 XTLS Win7 补丁版 Go 1.27.4 的 Xray-core `v26.11.9` 独立构建脚本，含 AnyTLS 实验性出站/入站补丁 |
@@ -26,7 +26,7 @@
 ## 现代平台：Jray 与修改版 v2rayN
 
 - **内核（[`Jray/`](Jray/)）**：在 `Jray/` 目录运行 `.\build_windows.bat` 或 `go build -o jray.exe -trimpath -ldflags "-s -w -buildid=" ./main` 编译 Windows x64 二进制；详情见 [Jray 说明](Jray/README_JRAY.md) 与 [Jray + v2rayN 架构与构建文档](docs/Jray-v2rayN.md)。
-- **客户端（[`v2rayN/`](v2rayN/)）**：基于 .NET 10（WPF 版 `v2rayN/v2rayN.csproj` 与跨平台 Avalonia 版 `v2rayN.Desktop/v2rayN.Desktop.csproj`）。默认核心已切换为 `Jray`（`TUIC`、`Naive` 默认 `sing_box`），`v2rayN` 与 `Jray` 通过 Cloudflare R2（`v2rayn-release.jsnowly.com` / `jray-release.jsnowly.com`）检查与拉取更新。
+- **客户端（[`v2rayN/`](v2rayN/)）**：基于 .NET 10（WPF 版 `v2rayN.Windows/v2rayN.Windows.csproj` 与跨平台 Avalonia 版 `v2rayN.Desktop/v2rayN.Desktop.csproj`）。默认核心已切换为 `Jray`（`TUIC`、`Naive` 默认 `sing_box`），`v2rayN` 与 `Jray` 通过 Cloudflare R2（`v2rayn-release.jsnowly.com` / `jray-release.jsnowly.com`）检查与拉取更新。
 
 ## Windows 7 SP1：v2rayN-win7 与 Cray
 
@@ -37,7 +37,7 @@
 
 ## 兼容性范围与许可证
 
-- **现代版（`v2rayN/` + `Jray/`）**：面向 Windows 10/11 x64（`.NET 10` + `Go 1.27+`），后续支持 Linux。
+- **现代版（`v2rayN/` + `Jray/`）**：面向 Windows 10/11 x64 与 Linux x64（`.NET 10` + `Go 1.27+`）。
 - **Win7 版（`v2rayN-win7/` + `Cray/`）**：维护与实机测试基线为 **Windows 7 SP1 x64**（同步生成 x86）。Windows XP 暂未支持。
 
 各组件开源许可证分别见 [`v2rayN`](v2rayN/LICENSE) (GPL-3.0)、[`Jray`](Jray/LICENSE) (MPL-2.0)、[`v2rayN-win7`](v2rayN-win7/LICENSE) (GPL-3.0)、[`Cray`](Cray/LICENSE) (GPL-3.0-or-later) 与 [`xray`](xray/LICENSE) (MPL-2.0)；Win7 随包第三方库声明汇总于 [`licenses/`](licenses/)。

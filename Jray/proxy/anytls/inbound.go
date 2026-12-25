@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xtls/xray-core/app/policy"
+	"github.com/xtls/xray-core/app/routing"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/errors"
@@ -22,9 +24,7 @@ import (
 	sessionctx "github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/common/signal"
 	"github.com/xtls/xray-core/common/task"
-	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/features/routing"
+	xruntime "github.com/xtls/xray-core/core/runtime"
 	"github.com/xtls/xray-core/transport/internet/reality"
 	"github.com/xtls/xray-core/transport/internet/stat"
 	"github.com/xtls/xray-core/transport/internet/tls"
@@ -32,7 +32,7 @@ import (
 
 // Server is the inbound handler for the AnyTLS protocol.
 type Server struct {
-	policyManager policy.Manager
+	policyManager *policy.Instance
 	validator     *Validator
 	padding       atomic.Pointer[paddingScheme]
 	fallbacks     map[string]map[string]map[string]*Fallback
@@ -67,9 +67,9 @@ func NewServer(ctx context.Context, config *ServerConfig) (*Server, error) {
 		scheme = parsed
 	}
 
-	v := core.MustFromContext(ctx)
+	v := xruntime.MustFromContext(ctx)
 	s := &Server{
-		policyManager: v.GetFeature(policy.ManagerType()).(policy.Manager),
+		policyManager: v.Policy,
 		validator:     validator,
 	}
 	s.padding.Store(scheme)
@@ -386,7 +386,7 @@ func (s *Server) fallback(ctx context.Context, authErr error, sessionPolicy poli
 	defer fbConn.Close()
 
 	clientReader := buf.NewReader(cached)
-	clientWriter := buf.NewWriter(cached)
+	clientWriter := buf.NewWriter(connection)
 	serverReader := buf.NewReader(fbConn)
 	serverWriter := buf.NewWriter(fbConn)
 

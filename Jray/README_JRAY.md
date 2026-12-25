@@ -5,7 +5,7 @@ Jray 基于官方 `XTLS/Xray-core`，仅新增原生实现的 **AnyTLS**（v1/v2
 ## 特性摘要
 
 - **协议支持**：AnyTLS v2（含 `cmdSYNACK` 建连状态回传、`cmdServerSettings` 版本协商、服务端 `cmdUpdatePaddingScheme` 动态下发、`cmdHeartRequest/Response` 心跳保活、v1 客户端向后兼容）
-- **零额外依赖与低开销**：直接复用 Xray-core `common/buf`、`common/bytespool`、`transport/pipe` 与 `DispatchLink`，合并握手与填充帧至单次 TLS Write，避免额外分片指纹
+- **零额外依赖与低开销**：直接复用 Xray-core `common/buf`、`common/bytespool`、`common/pipe` 与 `DispatchLink`，合并握手与填充帧至单次 TLS Write，避免额外分片指纹
 - **传输层与安全性**：
   - 原生兼容 TLS 与 REALITY
   - 入站支持多用户 SHA-256 认证、`UserManager`（支持 gRPC API 动态增删用户）及 Trojan 风格 `fallbacks`

@@ -77,7 +77,8 @@ public sealed class CoreInfoManager
     {
         return type switch
         {
-            ECoreType.v2rayN => !Utils.IsPackagedInstall(),
+            ECoreType.v2rayN => !Utils.IsPackagedInstall()
+                && (!Utils.IsLinux() || !string.IsNullOrEmpty(GetCoreInfo(type)?.GetLinuxDownloadUrl(RuntimeInformation.ProcessArchitecture))),
             ECoreType.Jray => true,
             ECoreType.Xray => true,
             ECoreType.mihomo => true,
@@ -115,8 +116,6 @@ public sealed class CoreInfoManager
                     DownloadUrlWinArm64 = $"{Global.V2rayNReleaseUrl}/Windows/{{0}}/v2rayN-windows-arm64.zip",
                     DownloadUrlLinux64 = $"{Global.V2rayNReleaseUrl}/Linux/{{0}}/v2rayN-linux-64.zip",
                     DownloadUrlLinuxArm64 = $"{Global.V2rayNReleaseUrl}/Linux/{{0}}/v2rayN-linux-arm64.zip",
-                    DownloadUrlLinuxRiscV64 = $"{Global.V2rayNReleaseUrl}/Linux/{{0}}/v2rayN-linux-riscv64.zip",
-                    DownloadUrlLinuxLoong64 = $"{Global.V2rayNReleaseUrl}/Linux/{{0}}/v2rayN-linux-loong64.zip",
                     DownloadUrlOSX64 = $"{Global.V2rayNReleaseUrl}/macOS/{{0}}/v2rayN-macos-64.zip",
                     DownloadUrlOSXArm64 = $"{Global.V2rayNReleaseUrl}/macOS/{{0}}/v2rayN-macos-arm64.zip",
                 },
@@ -156,6 +155,7 @@ public sealed class CoreInfoManager
                     Arguments = "run -c {0}",
                     Url = GetCoreUrl(ECoreType.Xray),
                     ReleaseApiUrl = urlXray.Replace(Global.GithubUrl, Global.GithubApiUrl),
+                    GitInfoRefsUrl = GetGitInfoRefsUrl(ECoreType.Xray),
                     DownloadUrlWin64 = urlXray + "/download/{0}/Xray-windows-64.zip",
                     DownloadUrlWinArm64 = urlXray + "/download/{0}/Xray-windows-arm64-v8a.zip",
                     DownloadUrlLinux64 = urlXray + "/download/{0}/Xray-linux-64.zip",
@@ -205,6 +205,7 @@ public sealed class CoreInfoManager
                     Arguments = "-f {0}" + PortableMode(),
                     Url = GetCoreUrl(ECoreType.mihomo),
                     ReleaseApiUrl = urlMihomo.Replace(Global.GithubUrl, Global.GithubApiUrl),
+                    GitInfoRefsUrl = GetGitInfoRefsUrl(ECoreType.mihomo),
                     DownloadUrlWin64 = urlMihomo + "/download/{0}/mihomo-windows-amd64-v1-{0}.zip",
                     DownloadUrlWinArm64 = urlMihomo + "/download/{0}/mihomo-windows-arm64-{0}.zip",
                     DownloadUrlLinux64 = urlMihomo + "/download/{0}/mihomo-linux-amd64-v1-{0}.gz",
@@ -249,6 +250,7 @@ public sealed class CoreInfoManager
                     Url = GetCoreUrl(ECoreType.sing_box),
 
                     ReleaseApiUrl = urlSingbox.Replace(Global.GithubUrl, Global.GithubApiUrl),
+                    GitInfoRefsUrl = GetGitInfoRefsUrl(ECoreType.sing_box),
                     DownloadUrlWin64 = urlSingbox + "/download/{0}/sing-box-{1}-windows-amd64.zip",
                     DownloadUrlWinArm64 = urlSingbox + "/download/{0}/sing-box-{1}-windows-arm64.zip",
                     DownloadUrlLinux64 = urlSingbox + "/download/{0}/sing-box-{1}-linux-amd64.tar.gz",
@@ -328,6 +330,11 @@ public sealed class CoreInfoManager
     private static string GetCoreUrl(ECoreType eCoreType)
     {
         return $"{Global.GithubUrl}/{Global.CoreUrls[eCoreType]}/releases";
+    }
+
+    private static string GetGitInfoRefsUrl(ECoreType eCoreType)
+    {
+        return $"{Global.GithubUrl}/{Global.CoreUrls[eCoreType]}.git/info/refs?service=git-upload-pack";
     }
 
     private static string GetR2ReleaseApiUrl(string baseUrl)

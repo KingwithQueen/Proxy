@@ -12,15 +12,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xtls/xray-core/app/policy"
+	"github.com/xtls/xray-core/app/routing"
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/errors"
 	"github.com/xtls/xray-core/common/log"
 	xnet "github.com/xtls/xray-core/common/net"
 	xsession "github.com/xtls/xray-core/common/session"
-	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/features/routing"
-	"github.com/xtls/xray-core/transport"
+	"github.com/xtls/xray-core/common/version"
 )
 
 const (
@@ -62,6 +61,7 @@ type session struct {
 	done      chan struct{}
 	closeErr  atomic.Pointer[error]
 	dieHook   func()
+	cancel    context.CancelFunc
 
 	// client pool fields
 	client        *Client
@@ -71,7 +71,7 @@ type session struct {
 	// server fields
 	server         *Server
 	dispatcher     routing.Dispatcher
-	policyManager  policy.Manager
+	policyManager  *policy.Instance
 	userLevel      uint32
 	userEmail      string
 	connectionIdle time.Duration
@@ -82,7 +82,7 @@ func newClientSession(client *Client, conn net.Conn, seq uint64) *session {
 	scheme := client.padding.Load()
 	settingsData := encodeSettings(map[string]string{
 		settingVersion:    strconv.Itoa(protocolVersion),
-		settingClient:     "jray/" + core.Version(),
+		settingClient:     "jray/" + version.String(),
 		settingPaddingMD5: scheme.md5Hex,
 	})
 	pending := buf.NewWithSize(int32(frameOverhead + len(settingsData)))
@@ -106,7 +106,7 @@ func newClientSession(client *Client, conn net.Conn, seq uint64) *session {
 	return s
 }
 
-func newServerSession(server *Server, conn net.Conn, br *std_bufio.Reader, dispatcher routing.Dispatcher, pm policy.Manager) *session {
+func newServerSession(server *Server, conn net.Conn, br *std_bufio.Reader, dispatcher routing.Dispatcher, pm *policy.Instance) *session {
 	s := &session{
 		conn:           conn,
 		br:             br,
@@ -144,6 +144,9 @@ func (s *session) close(err error) {
 		s.timeoutMu.Unlock()
 
 		_ = s.conn.Close()
+		if s.cancel != nil {
+			s.cancel()
+		}
 
 		s.streamsMu.Lock()
 		streams := make([]*stream, 0, len(s.streams))
@@ -934,7 +937,7 @@ func (s *session) handleServerStream(st *stream) {
 			errors.LogInfo(dispatchCtx, "tunnelling UoT request to ", target)
 
 			writer := newUoTWriter(st, uotReq.isConnect, target)
-			if err := s.dispatcher.DispatchLink(dispatchCtx, target, &transport.Link{Reader: reader, Writer: writer}); err != nil {
+			if err := s.dispatcher.DispatchLink(dispatchCtx, target, &buf.Link{Reader: reader, Writer: writer}); err != nil {
 				errors.LogInfoInner(dispatchCtx, err, "anytls: UoT dispatch failed")
 			}
 			return
@@ -961,7 +964,7 @@ func (s *session) handleServerStream(st *stream) {
 	if br.BufferedBytes() > 0 {
 		reader = newBufferedTimeoutReader(br, st)
 	}
-	if err := s.dispatcher.DispatchLink(dispatchCtx, dest, &transport.Link{Reader: reader, Writer: st}); err != nil {
+	if err := s.dispatcher.DispatchLink(dispatchCtx, dest, &buf.Link{Reader: reader, Writer: st}); err != nil {
 		errors.LogInfoInner(dispatchCtx, err, "anytls: TCP dispatch failed")
 	}
 }

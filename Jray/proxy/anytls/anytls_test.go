@@ -16,16 +16,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xtls/xray-core/app/policy"
+	proxyman "github.com/xtls/xray-core/app/proxyman/outbound"
+	"github.com/xtls/xray-core/app/routing"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/protocol"
 	sessionctx "github.com/xtls/xray-core/common/session"
-	"github.com/xtls/xray-core/features/policy"
-	"github.com/xtls/xray-core/features/routing"
-	"github.com/xtls/xray-core/transport"
 	"github.com/xtls/xray-core/transport/internet/stat"
-	"github.com/xtls/xray-core/transport/pipe"
+	"github.com/xtls/xray-core/common/pipe"
 )
 
 func TestPaddingSchemeValidationAndGeneration(t *testing.T) {
@@ -152,15 +152,11 @@ type mockEchoDispatcher struct {
 	udpObserved []xnet.Destination
 }
 
-func (*mockEchoDispatcher) Type() interface{} { return routing.DispatcherType() }
-func (*mockEchoDispatcher) Start() error      { return nil }
-func (*mockEchoDispatcher) Close() error      { return nil }
-
-func (*mockEchoDispatcher) Dispatch(ctx context.Context, dest xnet.Destination) (*transport.Link, error) {
+func (*mockEchoDispatcher) Dispatch(ctx context.Context, dest xnet.Destination) (*buf.Link, error) {
 	panic("not used")
 }
 
-func (d *mockEchoDispatcher) DispatchLink(ctx context.Context, dest xnet.Destination, link *transport.Link) error {
+func (d *mockEchoDispatcher) DispatchLink(ctx context.Context, dest xnet.Destination, link *buf.Link) error {
 	defer common.Close(link.Writer)
 	defer common.Interrupt(link.Reader)
 
@@ -230,22 +226,22 @@ func (d *pipeDialer) Dial(ctx context.Context, dest xnet.Destination) (stat.Conn
 
 	return c1, nil
 }
-func (*pipeDialer) DestIpAddress() xnet.IP                                   { return nil }
-func (*pipeDialer) SetOutboundGateway(context.Context, *sessionctx.Outbound) {}
 
-type testPolicyManager struct{}
-
-func (testPolicyManager) Type() interface{}        { return policy.ManagerType() }
-func (testPolicyManager) Start() error             { return nil }
-func (testPolicyManager) Close() error             { return nil }
-func (testPolicyManager) ForSystem() policy.System { return policy.System{} }
-func (testPolicyManager) ForLevel(uint32) policy.Session {
-	p := policy.SessionDefault()
-	p.Timeouts.Handshake = 3 * time.Second
-	p.Timeouts.ConnectionIdle = 30 * time.Second
-	p.Timeouts.UplinkOnly = 500 * time.Millisecond
-	p.Timeouts.DownlinkOnly = 500 * time.Millisecond
-	return p
+func testPolicyInstance() *policy.Instance {
+	pm, err := policy.New(context.Background(), &policy.Config{
+		Level: map[uint32]*policy.Policy{
+			0: {
+				Timeout: &policy.Policy_Timeout{
+					Handshake:      &policy.Second{Value: 3},
+					ConnectionIdle: &policy.Second{Value: 30},
+					UplinkOnly:     &policy.Second{Value: 1},
+					DownlinkOnly:   &policy.Second{Value: 1},
+				},
+			},
+		},
+	})
+	common.Must(err)
+	return pm
 }
 
 func newUnitPair(t *testing.T, clientPassword string, serverPadding []byte, fallbacks []*Fallback) (*Client, *Server, *pipeDialer, *mockEchoDispatcher) {
@@ -264,8 +260,9 @@ func newUnitPair(t *testing.T, clientPassword string, serverPadding []byte, fall
 			t.Fatal(err)
 		}
 	}
+	pm := testPolicyInstance()
 	srv := &Server{
-		policyManager: testPolicyManager{},
+		policyManager: pm,
 		validator:     v,
 	}
 	srv.padding.Store(scheme)
@@ -273,14 +270,18 @@ func newUnitPair(t *testing.T, clientPassword string, serverPadding []byte, fall
 		srv.fallbacks = buildFallbackTable(fallbacks)
 	}
 
+	disp := &mockEchoDispatcher{}
+	dialer := &pipeDialer{server: srv, dispatcher: disp}
+
 	cli := &Client{
+		parent: &proxyman.Handler{Transport: dialer},
 		server: &protocol.ServerSpec{
 			Destination: xnet.TCPDestination(xnet.LocalHostIP, 443),
 			User: &protocol.MemoryUser{
 				Account: &MemoryAccount{Password: clientPassword},
 			},
 		},
-		policyManager:            testPolicyManager{},
+		policyManager:            pm,
 		authHash:                 sha256.Sum256([]byte(clientPassword)),
 		idleSessionCheckInterval: defaultIdleSessionCheckInterval,
 		idleSessionTimeout:       defaultIdleSessionTimeout,
@@ -288,9 +289,6 @@ func newUnitPair(t *testing.T, clientPassword string, serverPadding []byte, fall
 	}
 	cli.padding.Store(defaultPaddingScheme)
 	cli.ctx, cli.cancel = context.WithCancel(context.Background())
-
-	disp := &mockEchoDispatcher{}
-	dialer := &pipeDialer{server: srv, dispatcher: disp}
 
 	t.Cleanup(func() {
 		cli.Close()
@@ -318,7 +316,7 @@ func roundtripTCPAndUDP(t *testing.T, cli *Client, dialer *pipeDialer, udp bool)
 
 	done := make(chan error, 1)
 	go func() {
-		done <- cli.Process(ctx, &transport.Link{Reader: uplink, Writer: downlink}, dialer)
+		done <- cli.Process(ctx, &buf.Link{Reader: uplink, Writer: downlink})
 	}()
 	defer func() {
 		cancel()
@@ -398,7 +396,7 @@ func TestAnyTLSTCPAndUDPRoundtripAndReuse(t *testing.T) {
 }
 
 func TestAnyTLSWrongPasswordAndFragmentedPrologue(t *testing.T) {
-	cli, _, dialer, _ := newUnitPair(t, "wrong-password", nil, nil)
+	cli, _, _, _ := newUnitPair(t, "wrong-password", nil, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	ctx = sessionctx.ContextWithOutbounds(ctx, []*sessionctx.Outbound{{
@@ -411,7 +409,7 @@ func TestAnyTLSWrongPasswordAndFragmentedPrologue(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- cli.Process(ctx, &transport.Link{Reader: uplink, Writer: downlink}, dialer)
+		done <- cli.Process(ctx, &buf.Link{Reader: uplink, Writer: downlink})
 	}()
 
 	_ = input.WriteMultiBuffer(buf.MultiBuffer{buf.FromBytes([]byte("secret"))})
@@ -447,11 +445,19 @@ func TestAnyTLSFallbackHTTP(t *testing.T) {
 		{Type: "tcp", Dest: ln.Addr().String()},
 	})
 
-	c1, c2 := stdnet.Pipe()
-	defer c1.Close()
+	pairLn, err := stdnet.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pairLn.Close()
 
 	errCh := make(chan error, 1)
 	go func() {
+		c2, aerr := pairLn.Accept()
+		if aerr != nil {
+			errCh <- aerr
+			return
+		}
 		defer c2.Close()
 		sCtx := sessionctx.ContextWithInbound(context.Background(), &sessionctx.Inbound{
 			Source: xnet.TCPDestination(xnet.LocalHostIP, 50000),
@@ -461,9 +467,18 @@ func TestAnyTLSFallbackHTTP(t *testing.T) {
 		errCh <- anySrv.Process(sCtx, xnet.Network_TCP, c2, &mockEchoDispatcher{})
 	}()
 
+	c1, err := stdnet.Dial("tcp", pairLn.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c1.Close()
+
 	req := "GET /hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
 	if _, err := c1.Write([]byte(req)); err != nil {
 		t.Fatal(err)
+	}
+	if tc, ok := c1.(*stdnet.TCPConn); ok {
+		_ = tc.CloseWrite()
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(c1), nil)
 	if err != nil {
