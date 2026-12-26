@@ -927,9 +927,19 @@ public class Utils
     {
         try
         {
-            return blFull
-                ? $"{Global.AppName} - V{GetVersionInfo()} - {RuntimeInformation.ProcessArchitecture}"
-                : $"{Global.AppName}/{GetVersionInfo()}";
+            var version = GetVersionInfo();
+            var upstreamVersion = GetUpstreamVersionInfo();
+            if (blFull)
+            {
+                var versionDisplay = upstreamVersion.IsNotEmpty() &&
+                                     !string.Equals(version, upstreamVersion, StringComparison.OrdinalIgnoreCase)
+                    ? $"V{version} (v2rayN {upstreamVersion})"
+                    : $"V{version}";
+                return $"{Global.AppName} - {versionDisplay} - {RuntimeInformation.ProcessArchitecture}";
+            }
+
+            var userAgentVersion = upstreamVersion.IsNotEmpty() ? upstreamVersion : version;
+            return $"{Global.AppName}/{userAgentVersion}";
         }
         catch (Exception ex)
         {
@@ -949,6 +959,22 @@ public class Utils
         {
             Logging.SaveLog(_tag, ex);
             return "0.0";
+        }
+    }
+
+    public static string GetUpstreamVersionInfo()
+    {
+        try
+        {
+            return Assembly.GetExecutingAssembly()
+                ?.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(a => string.Equals(a.Key, "UpstreamVersion", StringComparison.OrdinalIgnoreCase))
+                ?.Value ?? string.Empty;
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog(_tag, ex);
+            return string.Empty;
         }
     }
 

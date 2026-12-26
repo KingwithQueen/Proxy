@@ -110,7 +110,7 @@ func (s *Instance) Start() error {
 	if xlog.GetSeverity() >= xlog.Severity_Warning {
 		xlog.Record(&xlog.GeneralMessage{
 			Severity: xlog.Severity_Warning,
-			Content:  "core: Xray " + version.String() + " started",
+			Content:  "core: Xray " + version.String() + " / Jray " + version.JrayString() + " started",
 		})
 	}
 	return nil

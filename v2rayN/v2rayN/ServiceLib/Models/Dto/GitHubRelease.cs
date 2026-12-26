@@ -43,6 +43,10 @@ public class GitHubRelease
 
     [JsonPropertyName("tag_name")] public string? TagName { get; set; }
 
+    [JsonPropertyName("version_scheme")] public string? VersionScheme { get; set; }
+
+    [JsonPropertyName("upstream_version")] public string? UpstreamVersion { get; set; }
+
     [JsonPropertyName("target_commitish")] public string? TargetCommitish { get; set; }
 
     [JsonPropertyName("name")] public string? Name { get; set; }

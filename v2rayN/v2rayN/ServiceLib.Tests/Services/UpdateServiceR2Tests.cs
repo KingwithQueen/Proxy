@@ -122,4 +122,53 @@ public class UpdateServiceR2Tests
 
         await resolved.Should().BeEqualTo("https://jray-release.jsnowly.com/Windows/26.12.22/custom-name.zip");
     }
+
+    [Test]
+    public async Task IndependentVersion_ShouldExposeOwnVersionAndUpstreamVersion()
+    {
+        await Utils.GetVersionInfo().Should().BeEqualTo("1.0.0");
+        await Utils.GetUpstreamVersionInfo().Should().BeEqualTo("8.0.6");
+        await Utils.GetVersion(true).Should().Contain("V1.0.0 (v2rayN 8.0.6)");
+        await Utils.GetVersion(false).Should().BeEqualTo("v2rayN/8.0.6");
+    }
+
+    [Test]
+    public async Task SelectRelease_PreferIndependentScheme_ShouldIgnoreLegacyUpstreamTags()
+    {
+        var releases = new List<GitHubRelease>
+        {
+            new() { TagName = "8.0.7", Prerelease = false, Draft = false },
+            new() { TagName = "8.0.6", Prerelease = false, Draft = false },
+            new() { TagName = "1.0.0", VersionScheme = "independent", UpstreamVersion = "8.0.6", Prerelease = false, Draft = false },
+            new() { TagName = "1.1.0-beta.1", VersionScheme = "independent", UpstreamVersion = "8.0.7", Prerelease = true, Draft = false },
+        };
+
+        var stable = UpdateService.SelectRelease(releases, preRelease: false, lockedMaxVersion: null, pickHighestVersion: true, preferIndependentScheme: true);
+        await stable.Should().NotBeNull();
+        await stable!.TagName.Should().BeEqualTo("1.0.0");
+        await stable.UpstreamVersion.Should().BeEqualTo("8.0.6");
+
+        var pre = UpdateService.SelectRelease(releases, preRelease: true, lockedMaxVersion: null, pickHighestVersion: true, preferIndependentScheme: true);
+        await pre.Should().NotBeNull();
+        await pre!.TagName.Should().BeEqualTo("1.1.0-beta.1");
+    }
+
+    [Test]
+    public async Task ParseCoreVersion_JrayShouldParseIndependentVersionAndUpgradeLegacyBinary()
+    {
+        var newJray = UpdateService.ParseCoreVersion(
+            ECoreType.Jray,
+            "Jray 1.0.0 (based on Xray 26.12.22) dde8f55 (go1.27.4 windows/amd64)");
+        await newJray.Should().BeEqualTo(new SemanticVersion(1, 0, 0));
+
+        var legacyJray = UpdateService.ParseCoreVersion(
+            ECoreType.Jray,
+            "Xray 26.12.22 (Xray, Penetrates Everything.) dde8f55 (go1.27.4 windows/amd64)");
+        await legacyJray.Should().BeEqualTo(SemanticVersion.Zero);
+
+        var officialXray = UpdateService.ParseCoreVersion(
+            ECoreType.Xray,
+            "Xray 26.12.22 (Xray, Penetrates Everything.) abc1234 (go1.27.4 windows/amd64)");
+        await officialXray.Should().BeEqualTo(new SemanticVersion(26, 12, 22));
+    }
 }

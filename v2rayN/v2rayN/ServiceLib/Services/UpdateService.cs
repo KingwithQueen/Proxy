@@ -208,7 +208,8 @@ public partial class UpdateService(DownloadService downloadService, Config confi
                 gitHubReleases,
                 preRelease,
                 coreInfo.LockedMaxVersion,
-                pickHighestVersion: true);
+                pickHighestVersion: true,
+                preferIndependentScheme: true);
             if (gitHubRelease == null || string.IsNullOrWhiteSpace(gitHubRelease.TagName))
             {
                 return new UpdateResult(false, "");
@@ -228,7 +229,12 @@ public partial class UpdateService(DownloadService downloadService, Config confi
         return new UpdateResult(true, SemanticVersion.ParseOrZero(tagName));
     }
 
-    public static GitHubRelease? SelectRelease(List<GitHubRelease>? releases, bool preRelease, SemanticVersion? lockedMaxVersion, bool pickHighestVersion)
+    public static GitHubRelease? SelectRelease(
+        List<GitHubRelease>? releases,
+        bool preRelease,
+        SemanticVersion? lockedMaxVersion,
+        bool pickHighestVersion,
+        bool preferIndependentScheme = false)
     {
         if (releases == null || releases.Count == 0)
         {
@@ -241,6 +247,17 @@ public partial class UpdateService(DownloadService downloadService, Config confi
         if (matching.Count == 0)
         {
             return null;
+        }
+
+        if (preferIndependentScheme)
+        {
+            var independent = matching
+                .Where(r => string.Equals(r.VersionScheme, "independent", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (independent.Count > 0)
+            {
+                matching = independent;
+            }
         }
 
         if (pickHighestVersion)
@@ -297,6 +314,28 @@ public partial class UpdateService(DownloadService downloadService, Config confi
     [GeneratedRegex(@"v?(?<version>\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?(?:\+[0-9a-zA-Z.-]+)?)", RegexOptions.IgnoreCase)]
     private static partial Regex SemVerRegex();
 
+    [GeneratedRegex(@"\bJray\s+v?(?<version>\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?(?:\+[0-9a-zA-Z.-]+)?)", RegexOptions.IgnoreCase)]
+    private static partial Regex JrayVersionRegex();
+
+    public static SemanticVersion ParseCoreVersion(ECoreType type, string? echo)
+    {
+        if (string.IsNullOrWhiteSpace(echo))
+        {
+            return SemanticVersion.Zero;
+        }
+
+        if (type == ECoreType.Jray)
+        {
+            var jrayMatch = JrayVersionRegex().Match(echo);
+            return jrayMatch.Success
+                ? SemanticVersion.ParseOrZero(jrayMatch.Groups["version"].Value)
+                : SemanticVersion.Zero;
+        }
+
+        var version = SemVerRegex().Match(echo).Groups["version"].Value;
+        return SemanticVersion.ParseOrZero(version);
+    }
+
     private async Task<SemanticVersion> GetCoreVersion(ECoreType type, CancellationToken cancellationToken = default)
     {
         try
@@ -321,9 +360,7 @@ public partial class UpdateService(DownloadService downloadService, Config confi
             }
 
             var result = await Utils.GetCliWrapOutput(filePath, coreInfo.VersionArg, cancellationToken);
-            var echo = result ?? "";
-            var version = SemVerRegex().Match(echo).Groups["version"].Value;
-            return SemanticVersion.ParseOrZero(version);
+            return ParseCoreVersion(type, result);
         }
         catch (Exception ex)
         {

@@ -4,8 +4,8 @@
 
 | 目录 | 适用平台 | 说明 |
 | --- | --- | --- |
-| [`v2rayN/`](v2rayN/) | Windows 10/11+ / Linux | 基于 `2dust/v2rayN`（`8.0.6`）改造版，集成 `Jray` 并设为默认核心，客户端与 `Jray` 更新源指向 Cloudflare R2（其余核心保持官方源） |
-| [`Jray/`](Jray/) | Windows / Linux | 基于 `XTLS/Xray-core`（`v26.12.22`）改造版，原生实现 **AnyTLS**（v1/v2）入站与出站支持，无第三方 GPL 依赖 |
+| [`v2rayN/`](v2rayN/) | Windows 10/11+ / Linux | 独立版本 **`1.0.0`**（基于 `2dust/v2rayN` `8.0.6`），默认集成 `Jray` 并支持 `Jray` 实时连接面板，客户端与 `Jray` 更新源指向 Cloudflare R2（按独立版本号检查更新） |
+| [`Jray/`](Jray/) | Windows / Linux | 独立版本 **`1.0.0`**（基于 `XTLS/Xray-core` `26.12.22`），原生实现 **AnyTLS**（v1/v2）与兼容 Clash API 的 `/connections` 连接追踪接口，无第三方 GPL 依赖 |
 | [`v2rayN-win7/`](v2rayN-win7/) | Windows 7 SP1 | 基于 v2rayN 5.39 改造的桌面客户端（Windows Forms / .NET Framework 4.8），集成 `Cray` 内核与批量真连接测速 |
 | [`Cray/`](Cray/) | Windows 7 SP1 | Win7 默认随包内核，基于 C11 与 Mbed TLS 3.6，支持 Trojan、VMess AEAD、标准 VLESS 和 AnyTLS 的 TCP 出站 |
 | [`xray/`](xray/) | Windows 7 SP1 | 基于 XTLS Win7 补丁版 Go 1.27.4 的 Xray-core `v26.11.9` 独立构建脚本，含 AnyTLS 实验性出站/入站补丁 |

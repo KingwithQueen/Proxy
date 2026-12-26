@@ -2,10 +2,15 @@
 
 本文档说明仓库中 [`Jray/`](../Jray/) 与 [`v2rayN/`](../v2rayN/) 的改造内容、默认核心策略、Cloudflare R2 更新机制以及本地编译打包流程。
 
-## 1. 组件定位
+## 1. 组件定位与版本体系
 
-- **[`Jray/`](../Jray/)**：基于上游 `XTLS/Xray-core`（当前基线 `26.12.22`）的修改版核心，原生实现 **AnyTLS**（v1/v2）入站与出站协议，零新增第三方 GPL 依赖，兼容 Windows 与 Linux。详情见 [`Jray/README_JRAY.md`](../Jray/README_JRAY.md)。
-- **[`v2rayN/`](../v2rayN/)**：基于上游 `2dust/v2rayN`（当前基线 `8.0.6`）的改造版桌面客户端（.NET 10，含 Windows WPF 版 `v2rayN/v2rayN.Windows/v2rayN.Windows.csproj` 与跨平台 Avalonia 版 `v2rayN/v2rayN.Desktop/v2rayN.Desktop.csproj`）。
+- **[`Jray/`](../Jray/)**：独立版本 **`1.0.0`**（基于上游 `XTLS/Xray-core` `26.12.22`），原生实现 **AnyTLS**（v1/v2）入站与出站协议及 `/connections` 活跃连接追踪接口，零新增第三方 GPL 依赖，兼容 Windows 与 Linux。详情见 [`Jray/README_JRAY.md`](../Jray/README_JRAY.md)。
+- **[`v2rayN/`](../v2rayN/)**：独立版本 **`1.0.0`**（基于上游 `2dust/v2rayN` `8.0.6`）的改造版桌面客户端（.NET 10，含 Windows WPF 版 `v2rayN/v2rayN.Windows/v2rayN.Windows.csproj` 与跨平台 Avalonia 版 `v2rayN/v2rayN.Desktop/v2rayN.Desktop.csproj`）。
+- **独立版本号规范（`MAJOR.MINOR.PATCH`，三个非负整数）**：
+  - `PATCH`（最右）：BUG 修复与优化。
+  - `MINOR`（中间）：功能更新与同步上游官方新版本功能。
+  - `MAJOR`（最左）：重大架构或版本变化。
+  - 版本定义位置：`Jray` 位于 `Jray/common/version/version.go`（`JrayMajor/JrayMinor/JrayPatch` 与上游 `Major/Minor/Patch`）；`v2rayN` 位于 `v2rayN/v2rayN/Directory.Build.props`（`<Version>` 与 `<UpstreamVersion>`）。运行期窗口标题、`jray -version` 与启动日志均同时展示独立版本号与上游基线版本。
 
 ## 2. 主要改造点
 
@@ -28,7 +33,7 @@
 - **R2 存储桶布局**：
   - `v2rayn` 桶：`{Windows|Linux}/releases.json`、`{Windows|Linux}/<version>/v2rayN-{windows|linux}-64.zip`（轻量更新包，含客户端二进制、`AmazTool`、运行库与 `bin/jray/`；升级时 `AmazTool` 自动跳过已存在的 `bin/` 内文件）。
   - `jray` 桶：`{Windows|Linux}/releases.json`、`{Windows|Linux}/<version>/Jray-{windows|linux}-64.zip`（根目录直接包含 `jray.exe` + `wintun.dll` 或 Linux `jray`）。
-  - `releases.json` 采用兼容 GitHub Releases 的 JSON 数组结构（`tag_name`、`prerelease`、`assets[].browser_download_url`），R2 响应头配置 `Cache-Control: no-cache, max-age=0, must-revalidate`。
+  - `releases.json` 采用兼容 GitHub Releases 的 JSON 数组结构，并在独立版本条目中声明 `"version_scheme": "independent"` 与 `"upstream_version"`（例如 `"8.0.6"` / `"26.12.22"`），`tag_name` 使用独立版本号（如 `"1.0.0"`）。新版 `v2rayN` 检查 `v2rayN` 与 `Jray` 更新时优先仅从 `version_scheme == "independent"` 条目按独立版本号比较，避免受历史或未来旧客户端桥接条目干扰；同时解析 `jray -version` 中的 `Jray x.y.z` 字段（旧版未带该前缀的 `jray` 会被视为 `0.0.0` 自动升级）。R2 响应头配置 `Cache-Control: no-cache, max-age=0, must-revalidate`。
 
 ## 3. 本地构建与测试
 

@@ -82,7 +82,7 @@ func newClientSession(client *Client, conn net.Conn, seq uint64) *session {
 	scheme := client.padding.Load()
 	settingsData := encodeSettings(map[string]string{
 		settingVersion:    strconv.Itoa(protocolVersion),
-		settingClient:     "jray/" + version.String(),
+		settingClient:     "jray/" + version.JrayString(),
 		settingPaddingMD5: scheme.md5Hex,
 	})
 	pending := buf.NewWithSize(int32(frameOverhead + len(settingsData)))

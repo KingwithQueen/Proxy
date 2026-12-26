@@ -57,16 +57,26 @@ func init() {
 	}
 }
 
-// Version returns Xray's version as a string, in the form of "x.y.z" where x, y and z are numbers.
-// ".z" part may be omitted in regular releases.
+// Version returns the upstream Xray baseline version as a string, in the form of "x.y.z".
+// Kept for internal Xray protocol/config compatibility (e.g., minVersion/maxVersion, x_version).
 func Version() string {
 	return version.String()
+}
+
+// UpstreamVersion returns the upstream Xray-core baseline version string ("x.y.z").
+func UpstreamVersion() string {
+	return version.UpstreamString()
+}
+
+// JrayVersion returns the independent Jray version string ("x.y.z").
+func JrayVersion() string {
+	return version.JrayString()
 }
 
 // VersionStatement returns a list of strings representing the full version info.
 func VersionStatement() []string {
 	return []string{
-		serial.Concat("Xray ", Version(), " (", codename, ") ", build, " (", runtime.Version(), " ", runtime.GOOS, "/", runtime.GOARCH, ")"),
+		serial.Concat("Jray ", JrayVersion(), " (based on Xray ", UpstreamVersion(), ") ", build, " (", runtime.Version(), " ", runtime.GOOS, "/", runtime.GOARCH, ")"),
 		intro,
 	}
 }
